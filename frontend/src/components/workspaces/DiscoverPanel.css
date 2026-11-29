@@ -237,3 +237,69 @@
 .discover-detail {
   min-width: 0;
 }
+
+
+/* AEGIS_DISCOVERY_COMPACT_CONTROLS */
+
+.career-standalone[data-workspace="jobs"]
+.discover-panel {
+  gap: 12px;
+}
+
+.career-standalone[data-workspace="jobs"]
+.discover-panel .career-filter-box .discover-search {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit, minmax(min(100%, 180px), 1fr)
+  );
+  gap: 10px;
+  align-items: end;
+}
+
+.career-standalone[data-workspace="jobs"]
+.discover-search :is(input, select, button) {
+  min-height: 38px;
+}
+
+.discovery-source-summary {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.discovery-source-summary > summary {
+  cursor: pointer;
+}
+
+.discovery-source-summary[open] > summary {
+  margin-bottom: 12px;
+}
+
+.discovery-result-controls {
+  margin: 8px 0 12px;
+}
+
+.discovery-result-controls select {
+  width: 100%;
+}
+
+.career-standalone[data-workspace="jobs"]
+.discover-panel .discover-toolbar {
+  gap: 8px;
+  align-items: center;
+}
+
+.career-standalone[data-workspace="jobs"]
+.discover-panel .discover-job {
+  padding: 12px;
+  gap: 9px;
+}
+
+@media (max-width: 600px) {
+  .career-standalone[data-workspace="jobs"]
+  .discover-panel .career-filter-box .discover-search {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

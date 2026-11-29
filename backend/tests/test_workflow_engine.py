@@ -84,7 +84,7 @@ def test_schema_integrity(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 10
+        ).fetchone()[0] == 11
 
         assert connection.execute(
             "PRAGMA integrity_check"
@@ -430,7 +430,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 10
+        ).fetchone()[0] == 11
 
         for table, records in before.items():
             assert [
@@ -623,6 +623,7 @@ def test_discovery_workflow_real_refresh_service(
             JobListing(
                 external_id="123",
                 title="Synthetic Engineer",
+                location="San Francisco, CA",
                 posting_url=(
                     "https://boards.greenhouse.io/"
                     "example/jobs/123"

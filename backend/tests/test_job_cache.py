@@ -354,7 +354,7 @@ def test_refresh_success(cache, monkeypatch):
     monkeypatch.setattr(
         job_refresh,
         "fetch_jobs",
-        lambda source: [listing()],
+        lambda source: [listing(location="San Francisco, CA")],
     )
 
     result = job_refresh.refresh_source(
@@ -663,3 +663,176 @@ def test_safe_refresh_failure_reason(
     assert "Synthetic internal error" not in str(response)
 
     assert len(storage.list_jobs(1, path)["jobs"]) == 1
+
+
+
+def test_advanced_filters_before_pagination(cache):
+    import time
+
+    path, _ = cache
+    now = int(time.time())
+
+    snapshot(cache, [
+        listing(
+            "remote-recent",
+            work_mode="remote",
+            employment_type="Full-time",
+            published_at=now - 3600,
+        ),
+        listing(
+            "remote-old",
+            work_mode="remote",
+            employment_type="Full-time",
+            published_at=now - 86400 * 40,
+        ),
+        listing(
+            "hybrid-recent",
+            work_mode="hybrid",
+            employment_type="Internship",
+            published_at=now - 3600,
+        ),
+        listing(
+            "unknown-metadata",
+            work_mode="unknown",
+            employment_type="",
+            published_at=None,
+        ),
+    ])
+
+    result = storage.list_jobs(
+        1, path,
+        work_mode="remote",
+        employment_type="full_time",
+        posted="7",
+        limit=1,
+    )
+
+    assert [
+        item["external_id"] for item in result["jobs"]
+    ] == ["remote-recent"]
+
+    assert result["next_offset"] is None
+
+    result = storage.list_jobs(
+        1, path, employment_type="internship",
+    )
+
+    assert [
+        item["external_id"] for item in result["jobs"]
+    ] == ["hybrid-recent"]
+
+    result = storage.list_jobs(
+        1, path,
+        employment_type="unknown",
+        posted="unknown",
+    )
+
+    assert [
+        item["external_id"] for item in result["jobs"]
+    ] == ["unknown-metadata"]
+
+
+def test_advanced_filter_validation(cache):
+    import pytest
+
+    path, _ = cache
+
+    for field in ("work_mode", "employment_type", "posted"):
+        with pytest.raises(ValueError):
+            storage.list_jobs(
+                1, path, **{field: "invalid"}
+            )
+
+
+
+def test_combined_evidence_filters(cache):
+    path, _ = cache
+
+    snapshot(cache, [
+        listing(
+            "eligible",
+            location="San Francisco, CA",
+            description=chr(10).join([
+                "Visa sponsorship is available.",
+                "$100,000 - $150,000 annually",
+                "Industry: Technology",
+            ]),
+        ),
+        listing(
+            "unavailable",
+            location="San Francisco, CA",
+            description=chr(10).join([
+                "Visa sponsorship is not available.",
+                "$100,000 - $150,000 annually",
+                "Industry: Technology",
+            ]),
+        ),
+        listing(
+            "unknown-evidence",
+            location="San Francisco, CA",
+            description="Python and SQL",
+        ),
+        listing(
+            "lower-salary",
+            location="San Francisco, CA",
+            description=chr(10).join([
+                "Visa sponsorship is available.",
+                "$60,000 - $80,000 annually",
+                "Industry: Technology",
+            ]),
+        ),
+    ])
+
+    filters = {
+        "us_only": True,
+        "sponsorship": "available",
+        "salary_min": 120000,
+        "salary_max": 160000,
+        "industry": "technology",
+        "limit": 1,
+    }
+
+    result = storage.list_jobs(1, path, **filters)
+
+    assert [
+        job["external_id"] for job in result["jobs"]
+    ] == ["eligible"]
+
+    assert result["next_offset"] is None
+
+    assert storage.list_jobs(
+        2, path, **filters
+    )["jobs"] == []
+
+    unknown = storage.list_jobs(
+        1, path,
+        sponsorship="unknown",
+    )
+
+    assert [
+        job["external_id"] for job in unknown["jobs"]
+    ] == ["unknown-evidence"]
+
+    unavailable = storage.list_jobs(
+        1, path,
+        sponsorship="unavailable",
+    )
+
+    assert [
+        job["external_id"] for job in unavailable["jobs"]
+    ] == ["unavailable"]
+
+
+@pytest.mark.parametrize("filters", [
+    {"sponsorship": "invalid"},
+    {"salary_min": -1},
+    {"salary_max": 10000001},
+    {"salary_min": True},
+    {"salary_min": 150000, "salary_max": 100000},
+    {"industry": "x" * 101},
+])
+def test_invalid_evidence_filters(cache, filters):
+    path, _ = cache
+
+    with pytest.raises(ValueError):
+        storage.list_jobs(1, path, **filters)

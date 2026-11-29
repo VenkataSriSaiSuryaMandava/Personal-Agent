@@ -22,6 +22,7 @@ import AegisIntelligence, {
   AegisLaunchStory,
 } from "./AegisIntelligence";
 import "./auth-screen.css";
+import { SessionActionContext } from "./SessionAction";
 import { useVisualMotion } from "@/lib/appearance-motion";
 import {
   acceptSession,
@@ -301,21 +302,7 @@ export default function AuthGate({
   if (state === "authenticated") {
     return (
       <>
-        <div className="aegis-auth-bar">
-          <span>
-            <Shield size={16} />
-            {guest
-              ? "Guest workspace · AI disabled"
-              : "Owner authenticated"}
-          </span>
 
-          <button onClick={logout} disabled={busy}>
-            <LogOut size={16} />
-            {busy
-              ? "Signing out..."
-              : guest ? "End session" : "Sign out"}
-          </button>
-        </div>
 
         {error && (
           <div role="alert" className="aegis-auth-error">
@@ -323,7 +310,21 @@ export default function AuthGate({
           </div>
         )}
 
-        {children(guest)}
+        <SessionActionContext.Provider value={
+          <button
+            type="button"
+            className="secondary-button career-signout"
+            onClick={logout}
+            disabled={busy}
+          >
+            <LogOut size={16} />
+            {busy
+              ? "Signing out..."
+              : guest ? "End session" : "Sign out"}
+          </button>
+        }>
+          {children(guest)}
+        </SessionActionContext.Provider>
       </>
     );
   }

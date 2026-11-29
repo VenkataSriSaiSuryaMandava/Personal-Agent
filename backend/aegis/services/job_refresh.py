@@ -152,7 +152,12 @@ def refresh_source(
 
                 require_discovery_enabled(path)
 
-            listings = fetch_jobs(source)
+            from aegis.services.job_search_filters import us_eligible
+
+            listings = [
+                item for item in fetch_jobs(source)
+                if us_eligible(item.location)
+            ]
 
         except SourceFetchFailed as exc:
             reason = "provider_unavailable"

@@ -122,7 +122,7 @@ function revision(source: JobSource) {
 }
 
 type Endpoint =
-  "sources" | "source" | "jobs" | "job" | "match" | "import" | "import/manage";
+  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage";
 
 function endpointPath(endpoint: Endpoint) {
   switch (endpoint) {
@@ -134,6 +134,8 @@ function endpointPath(endpoint: Endpoint) {
       return "/api/agent/career/jobs";
     case "job":
       return "/api/agent/career/job";
+    case "recommendations":
+      return "/api/agent/career/recommendations";
     case "match":
       return "/api/agent/career/match";
     case "import":
@@ -178,7 +180,8 @@ async function request<T>(
     signal: AbortSignal.timeout(
       endpoint === "source" ||
         endpoint === "import" ||
-        endpoint === "import/manage"
+        endpoint === "import/manage" ||
+        endpoint === "recommendations"
         ? 40000 : 15000,
     ),
   });
@@ -292,6 +295,18 @@ export function listJobs(
   offset = 0,
   location = "",
   freshness: Freshness = "all",
+  filters: {
+    role?: string;
+    company?: string;
+    experience?: string;
+    work_mode?: string;
+    employment_type?: string;
+    posted?: string;
+    sponsorship?: string;
+    salary_min?: string;
+    salary_max?: string;
+    industry?: string;
+  } = {},
 ) {
   if (
     !Number.isSafeInteger(offset) ||
@@ -305,6 +320,23 @@ export function listJobs(
     limit: "50",
     offset: String(offset),
   });
+
+  query.set("us_only", "1");
+  if (filters.role?.trim()) query.set("role", filters.role.trim());
+  if (filters.company?.trim()) query.set("company", filters.company.trim());
+  if (filters.experience && filters.experience !== "all") {
+    query.set("experience", filters.experience);
+  }
+
+  for (const key of [
+    "work_mode", "employment_type", "posted",
+    "sponsorship", "salary_min", "salary_max", "industry",
+  ] as const) {
+    const value = filters[key];
+    if (value && value !== "all") {
+      query.set(key, value);
+    }
+  }
 
   if (search.trim()) query.set("q", search.trim());
 
@@ -540,4 +572,76 @@ export function manageManualJob(
     expected_token: job.edit_token,
     ...(manual ? { manual } : {}),
   });
+}
+
+
+export type SavedRecommendationFeedback = Record<
+  string,
+  {
+    dismissed: boolean;
+    preference: -1 | 0 | 1;
+  }
+>;
+
+export type RecommendationSnapshot = {
+  ranking_version: string;
+  scope: "loaded_candidates";
+  evidence: {
+    profile_revision: number;
+    resume_id: string | null;
+    resume_revision: number | null;
+  };
+  candidates: {
+    id: string;
+    score: number | null;
+    coverage: number;
+    listing_sha256: string;
+  }[];
+  feedback: SavedRecommendationFeedback;
+};
+
+export type SavedRecommendationResult = {
+  stale: boolean;
+  saved: {
+    snapshot: RecommendationSnapshot;
+    revision: number;
+    updated_at: number;
+    profile_resume_stale: boolean;
+  } | null;
+};
+
+export function getSavedRecommendations() {
+  return request<SavedRecommendationResult>(
+    "recommendations",
+  );
+}
+
+export function evaluateSavedRecommendations(
+  identifiers: string[],
+  expectedRevision: number,
+) {
+  return request<SavedRecommendationResult>(
+    "recommendations",
+    "POST",
+    {
+      action: "evaluate",
+      identifiers,
+      expected_revision: expectedRevision,
+    },
+  );
+}
+
+export function saveRecommendationFeedback(
+  feedback: SavedRecommendationFeedback,
+  expectedRevision: number,
+) {
+  return request<SavedRecommendationResult>(
+    "recommendations",
+    "POST",
+    {
+      action: "feedback",
+      feedback,
+      expected_revision: expectedRevision,
+    },
+  );
 }

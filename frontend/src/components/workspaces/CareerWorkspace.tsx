@@ -3,6 +3,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useContext,
   useRef,
   useState,
 } from "react";
@@ -20,9 +21,12 @@ import {
 } from "lucide-react";
 
 import FunctionalWorkspace from "./FunctionalWorkspace";
+import { SessionActionContext } from "../auth/SessionAction";
 import { useVisualMotion } from "@/lib/appearance-motion";
 import JobSourcesPanel from "./JobSourcesPanel";
 import DiscoverPanel from "./DiscoverPanel";
+import CareerRelationships from "./CareerRelationships";
+import { Building2, Send } from "lucide-react";
 import {
   Search, LayoutDashboard, ArrowRight, Sun, Moon,
 } from "lucide-react";
@@ -51,7 +55,7 @@ import "./CareerDedicated.css";
 
 type Section =
   "home" | "discover" | "applications" |
-  "profile" | "documents" | "sources";
+  "profile" | "documents" | "sources" | "companies" | "outreach";
 
 type StringField = {
   [K in keyof CareerProfile]:
@@ -1185,6 +1189,7 @@ export default function CareerWorkspace({
   onToggleTheme?: () => void;
   onBack?: () => void;
 }) {
+  const sessionAction = useContext(SessionActionContext);
   const contentRef = useRef<HTMLElement>(null);
   const visualMotion = useVisualMotion();
 
@@ -1192,6 +1197,14 @@ export default function CareerWorkspace({
     useState<Section>("home");
 
   const [applicationVersion, setApplicationVersion] = useState(0);
+  const [outreachCompany, setOutreachCompany] = useState("");
+
+  const [outreachContact, setOutreachContact] =
+    useState({
+      name: "",
+      email: "",
+      role: "",
+    });
   const [discoveryVersion, setDiscoveryVersion] = useState(0);
   const [visited, setVisited] = useState<Section[]>(["home"]);
 
@@ -1225,6 +1238,8 @@ export default function CareerWorkspace({
     profile: "My Profile",
     documents: "Resume Library",
     sources: "Job Sources",
+    companies: "Companies",
+    outreach: "Outreach",
   };
 
   return (
@@ -1271,10 +1286,13 @@ export default function CareerWorkspace({
             Your opportunities, applications and career documents.
           </p>
         </div>
-        <span className="career-privacy">
-          <ShieldCheck size={15}/>
-          {publicMode ? "Temporary isolated session" : "Local and private"}
-        </span>
+        <div className="career-header-actions">
+          <span className="career-privacy">
+            <ShieldCheck size={15}/>
+            {publicMode ? "Temporary isolated session" : "Local and private"}
+          </span>
+          {standalone && sessionAction}
+        </div>
       </header>
       <div className="career-layout">
       <nav className="career-tabs" aria-label="Career sections">
@@ -1283,6 +1301,8 @@ export default function CareerWorkspace({
           ["home", "Overview", LayoutDashboard],
           ["discover", "Discover", Search],
           ["applications", "Applications", BriefcaseBusiness],
+          ["companies", "Companies", Building2],
+          ["outreach", "Outreach", Send],
           ["profile", "My Profile", UserRound],
           ["documents", "Resume Library", Files],
           ["sources", "Job Sources", Search],
@@ -1325,6 +1345,7 @@ export default function CareerWorkspace({
       {visited.includes("discover") && (
         <div hidden={section !== "discover"}>
           <DiscoverPanel
+            publicMode={publicMode}
             key={discoveryVersion}
             onManageSources={() => openSection("sources")}
             onOpenApplications={() => openSection("applications")}
@@ -1352,6 +1373,21 @@ export default function CareerWorkspace({
         <div hidden={section !== "profile"}>
           <ProfilePanel/>
         </div>
+      )}
+
+      {(section === "companies" || section === "outreach") && (
+        <CareerRelationships
+          mode={section}
+          publicMode={publicMode}
+          company={outreachCompany}
+          initialContact={outreachContact}
+          onContactChange={setOutreachContact}
+          onCompanyChange={setOutreachCompany}
+          onOutreach={name => {
+            setOutreachCompany(name);
+            openSection("outreach");
+          }}
+        />
       )}
 
       {section === "sources" && (

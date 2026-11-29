@@ -11,6 +11,15 @@ import {
   type DocumentKind,
 } from "@/lib/application-documents";
 
+import { getResume, getProfile } from "@/lib/career";
+
+import {
+  prepareApplicationContent,
+  printApplicationDocument,
+} from "@/lib/application-preparation";
+
+import { downloadApplicationDocx } from "@/lib/application-docx";
+
 import "./ApplicationDocuments.css";
 
 const LABELS: Record<DocumentKind, string> = {
@@ -44,6 +53,12 @@ export default function ApplicationDocuments({
     useState("Tailored resume");
 
   const [content, setContent] = useState("");
+
+  const [targetRole, setTargetRole] = useState("");
+  const [targetCompany, setTargetCompany] = useState("");
+  const [jobRequirements, setJobRequirements] = useState("");
+
+  const [reviewed, setReviewed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -100,8 +115,77 @@ export default function ApplicationDocuments({
     });
   }
 
+  async function prepare() {
+    if (!context?.master_resume) return;
+
+    if (
+      !targetRole.trim() ||
+      !targetCompany.trim()
+    ) {
+      setError("Enter the target role and company.");
+      return;
+    }
+
+    if (context.application_revision !== revision) {
+      setError("Application changed. Refresh documents first.");
+      return;
+    }
+
+    if (
+      content.trim() &&
+      !window.confirm("Replace your unsaved document draft?")
+    ) return;
+
+    await perform(async () => {
+      const master = context.master_resume;
+
+      if (!master) {
+        throw new Error("No active master resume.");
+      }
+
+      const [resume, profile] = await Promise.all([
+        getResume(master.id),
+        getProfile(),
+      ]);
+
+      if (
+        resume.revision !== master.revision ||
+        resume.is_active !== 1 ||
+        profile.revision !== context.profile_revision
+      ) {
+        throw new Error(
+          "Resume or profile changed. Refresh documents first.",
+        );
+      }
+
+      if (!mounted.current) return;
+
+      const prepared = prepareApplicationContent({
+        kind,
+        resumeText: resume.extracted_text,
+        profile: profile.profile,
+        role: targetRole,
+        company: targetCompany,
+        requirements: jobRequirements,
+      });
+
+      setTitle(LABELS[kind]);
+      setContent(prepared);
+      setReviewed(false);
+
+      setNotice(
+        "Local draft prepared. Review all content before saving.",
+      );
+    });
+  }
+
   async function save() {
     if (!context || !context.master_resume) return;
+
+    if (!reviewed) {
+      setError("Review and confirm the document before saving.");
+      return;
+    }
 
     if (context.application_revision !== revision) {
       setError("Application changed. Refresh documents first.");
@@ -117,6 +201,7 @@ export default function ApplicationDocuments({
 
       setSelected(result);
       setContent("");
+      setReviewed(false);
 
       setContext(previous => previous
         ? {
@@ -284,6 +369,50 @@ export default function ApplicationDocuments({
                 <button
                   type="button"
                   className="secondary-button"
+                  disabled={locked}
+                  onClick={() => {
+                    try {
+                      printApplicationDocument(
+                        selected.title,
+                        selected.content,
+                      );
+                    } catch (failure) {
+                      setError(
+                        failure instanceof Error
+                          ? failure.message
+                          : "Unable to open print preview.",
+                      );
+                    }
+                  }}
+                >
+                  Print / Save PDF
+                </button>
+
+                <button
+                  type="button"
+                  className="secondary-button"
+                  disabled={locked}
+                  onClick={() => {
+                    try {
+                      downloadApplicationDocx(
+                        selected.title,
+                        selected.content,
+                      );
+                    } catch (failure) {
+                      setError(
+                        failure instanceof Error
+                          ? failure.message
+                          : "Unable to export Word document.",
+                      );
+                    }
+                  }}
+                >
+                  Download DOCX
+                </button>
+
+                <button
+                  type="button"
+                  className="secondary-button"
                   disabled={locked || !context.master_resume}
                   onClick={() => {
                     if (content && !window.confirm(
@@ -293,6 +422,7 @@ export default function ApplicationDocuments({
                     setKind(selected.kind);
                     setTitle(selected.title);
                     setContent(selected.content);
+                    setReviewed(false);
                   }}
                 >
                   Create revised version
@@ -314,9 +444,10 @@ export default function ApplicationDocuments({
               <summary>Save a tailored document</summary>
 
               <p className="muted">
-                Paste reviewed, truthful job-specific content.
-                Saving a document does not submit an application.
-                Automatic generation is not enabled here.
+                Prepare a local draft from your active resume
+                and career profile, or enter your own content.
+                Review every claim before saving.
+                Nothing is sent to an external AI provider.
               </p>
 
               <label>
@@ -326,8 +457,17 @@ export default function ApplicationDocuments({
                   disabled={locked}
                   onChange={event => {
                     const value = event.target.value as DocumentKind;
+                    if (
+                      content.trim() &&
+                      !window.confirm(
+                        "Discard your current document draft?"
+                      )
+                    ) return;
+
                     setKind(value);
                     setTitle(LABELS[value]);
+                    setContent("");
+                    setReviewed(false);
                   }}
                 >
                   {Object.entries(LABELS).map(([value, label]) => (
@@ -339,12 +479,66 @@ export default function ApplicationDocuments({
               </label>
 
               <label>
+                Target role
+                <input
+                  value={targetRole}
+                  maxLength={200}
+                  disabled={locked}
+                  onChange={event =>
+                    setTargetRole(event.target.value)
+                  }
+                />
+              </label>
+
+              <label>
+                Target company
+                <input
+                  value={targetCompany}
+                  maxLength={200}
+                  disabled={locked}
+                  onChange={event =>
+                    setTargetCompany(event.target.value)
+                  }
+                />
+              </label>
+
+              <label>
+                Job requirements
+                <textarea
+                  value={jobRequirements}
+                  maxLength={30000}
+                  rows={5}
+                  disabled={locked}
+                  placeholder="Paste relevant requirements from the job posting."
+                  onChange={event =>
+                    setJobRequirements(event.target.value)
+                  }
+                />
+              </label>
+
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={
+                  locked ||
+                  !targetRole.trim() ||
+                  !targetCompany.trim()
+                }
+                onClick={() => void prepare()}
+              >
+                Prepare local draft
+              </button>
+
+              <label>
                 Document title
                 <input
                   value={title}
                   maxLength={160}
                   disabled={locked}
-                  onChange={event => setTitle(event.target.value)}
+                  onChange={event => {
+                    setTitle(event.target.value);
+                    setReviewed(false);
+                  }}
                 />
               </label>
 
@@ -355,8 +549,31 @@ export default function ApplicationDocuments({
                   maxLength={100000}
                   rows={12}
                   disabled={locked}
-                  onChange={event => setContent(event.target.value)}
+                  onChange={event => {
+                    setContent(event.target.value);
+                    setReviewed(false);
+                  }}
                 />
+              </label>
+
+              <label
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 8,
+                }}
+              >
+                <input
+                  type="checkbox"
+                  style={{ width: "auto" }}
+                  checked={reviewed}
+                  disabled={locked}
+                  onChange={event =>
+                    setReviewed(event.target.checked)
+                  }
+                />
+                I reviewed this document and confirmed
+                that its claims are accurate.
               </label>
 
               <button
@@ -364,6 +581,7 @@ export default function ApplicationDocuments({
                 className="secondary-button"
                 disabled={
                   locked ||
+                  !reviewed ||
                   !title.trim() ||
                   !content.trim() ||
                   context.application_revision !== revision

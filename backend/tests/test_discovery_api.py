@@ -40,7 +40,7 @@ def add_listing(client, path):
         [JobListing(
             external_id="synthetic-id",
             title="Software Engineer",
-            location="San Francisco",
+            location="San Francisco, CA",
             description="Python and SQL",
             posting_url=(
                 "https://jobs.lever.co/"
@@ -537,3 +537,151 @@ def test_emergency_stop_blocks_discovery_network(
     ).json()["jobs"]) == 1
 
     assert not job_refresh.ACTIVE_REFRESHES
+
+
+def test_us_only_combined_search_filters(
+    authenticated_environment,
+    monkeypatch,
+):
+    client, _, _, path, _ = authenticated_environment
+
+    source = add_source(client)
+
+    listings = [
+        JobListing(
+            external_id=str(index),
+            title=title,
+            location=location,
+            description=description,
+            posting_url=(
+                "https://jobs.lever.co/synthetic/"
+                + str(index)
+            ),
+        )
+        for index, (title, location, description) in enumerate([
+            (
+                "Software Engineer",
+                "San Francisco, CA",
+                "Requires 2 years of experience",
+            ),
+            (
+                "Software Engineer",
+                "Toronto, Canada",
+                "Requires 2 years of experience",
+            ),
+            (
+                "Software Engineer",
+                "London, UK",
+                "Requires 2 years of experience",
+            ),
+            (
+                "Software Engineer",
+                "Remote",
+                "Requires 2 years of experience",
+            ),
+            (
+                "Software Engineer",
+                "Seattle, WA",
+                "Requires 5 years of experience",
+            ),
+            (
+                "Data Analyst",
+                "San Francisco, CA",
+                "Experience with SQL",
+            ),
+        ])
+    ]
+
+    storage.cache_snapshot(
+        1, source["id"], source["revision"],
+        listings, path,
+    )
+
+    response = client.get(PREFIX + "/jobs")
+    assert response.status_code == 200
+    assert len(response.json()["jobs"]) == 3
+
+    response = client.get(
+        PREFIX + "/jobs",
+        params={
+            "role": "Software Engineer",
+            "company": "Synthetic Company",
+            "location": "San Francisco",
+            "experience": "0-2",
+            "limit": 1,
+        },
+    )
+
+    assert response.status_code == 200
+
+    result = response.json()
+
+    assert len(result["jobs"]) == 1
+    assert result["jobs"][0]["location"] == "San Francisco, CA"
+    assert result["next_offset"] is None
+
+    response = client.get(
+        PREFIX + "/jobs",
+        params={"experience": "unknown"},
+    )
+
+    assert response.status_code == 200
+    assert len(response.json()["jobs"]) == 1
+    assert response.json()["jobs"][0]["title"] == "Data Analyst"
+
+    for params in (
+        {"us_only": "0"},
+        {"experience": "invalid"},
+    ):
+        assert client.get(
+            PREFIX + "/jobs",
+            params=params,
+        ).status_code == 422
+
+    monkeypatch.setattr(
+        job_refresh, "fetch_jobs", lambda source: listings,
+    )
+
+    with connect(path) as c:
+        c.execute("""
+            UPDATE job_sources
+            SET last_attempt_at = NULL
+            WHERE id = ?
+        """, (source["id"],))
+
+    response = client.post(
+        PREFIX + "/source",
+        json={
+            "id": source["id"],
+            "action": "refresh",
+            "expected_revision": source["revision"],
+            "force": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["count"] == 3
+
+
+def test_us_geographic_evidence():
+    from aegis.services.job_search_filters import us_eligible
+
+    for location in (
+        "United States",
+        "Remote - US",
+        "San Francisco, CA",
+        "Toronto, Canada; Boston, MA",
+    ):
+        assert us_eligible(location), location
+
+    for location in (
+        "Remote",
+        "Worldwide",
+        "Work with us",
+        "Join us in London",
+        "Canada",
+        "Toronto, Canada",
+        "Remote, excluding US",
+        "",
+    ):
+        assert not us_eligible(location), location
