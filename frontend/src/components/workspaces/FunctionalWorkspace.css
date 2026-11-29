@@ -75,8 +75,8 @@
 }
 
 .fw-primary {
-  color: white;
-  background: #2563eb;
+  color: var(--aegis-sage-ink, #1d3023);
+  background: var(--primary);
 }
 
 .fw-list-heading,

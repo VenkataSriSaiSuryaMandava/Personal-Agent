@@ -7,14 +7,6 @@ import type {
   WorkspaceRecord,
 } from "@/lib/workspaces";
 
-const JOB_STAGES = [
-  "saved",
-  "applied",
-  "interview",
-  "offer",
-  "rejected",
-  "withdrawn",
-];
 
 export default function WorkspaceCollection({
   workspace,
@@ -28,26 +20,50 @@ export default function WorkspaceCollection({
   const [selected, setSelected] = useState("");
 
   if (workspace === "jobs") {
+    const current = records.find(
+      record => record.id === selected,
+    ) ?? records[0];
+
+    if (!current) {
+      return (
+        <section className="panel career-selection-empty career-application-empty">
+          <h3>No applications to display</h3>
+          <p className="muted">
+            Add an application, save an opportunity from Discover,
+            or adjust the active filters.
+          </p>
+        </section>
+      );
+    }
+
     return (
-      <section className="wx-pipeline" aria-label="Application pipeline">
-        {JOB_STAGES.map(stage => {
-          const group = records.filter(
-            record => record.status === stage,
-          );
+      <section className="career-application-layout">
+        <aside
+          className="career-application-list"
+          aria-label="Saved applications"
+        >
+          <header>
+            <strong>Applications</strong>
+            <span className="muted">{records.length} shown</span>
+          </header>
 
-          return (
-            <section className="wx-pipeline-column" key={stage}>
-              <div className="wx-column-heading">
-                <strong>{stage}</strong>
-                <span>{group.length}</span>
-              </div>
+          {records.map(record => (
+            <button
+              type="button"
+              key={record.id}
+              aria-pressed={current?.id === record.id}
+              onClick={() => setSelected(record.id)}
+            >
+              <strong>{record.title}</strong>
+              <span>{record.detail || "Application"}</span>
+              <small>{record.status}</small>
+            </button>
+          ))}
+        </aside>
 
-              {group.length
-                ? group.map(renderRecord)
-                : <p className="wx-stage-empty">No applications</p>}
-            </section>
-          );
-        })}
+        <div className="career-application-detail">
+          {renderRecord(current)}
+        </div>
       </section>
     );
   }

@@ -13,6 +13,7 @@ import {
 import {
   WORKSPACE_CONFIG,
   listRecords,
+  getWorkspaceCounts,
   saveRecord,
   removeRecord,
   type RecordInput,
@@ -26,13 +27,10 @@ import IntegrationPanel from "./IntegrationPanel";
 import WorkspaceInsights from "./WorkspaceInsights";
 import WorkspaceCollection from "./WorkspaceCollection";
 import MemoryDiagnostics from "./MemoryDiagnostics";
+import ApplicationDocuments from "./ApplicationDocuments";
 
 import "./FunctionalWorkspace.css";
 import "./WorkspaceExperience.css";
-
-function currentTimestamp() {
-  return Math.floor(Date.now() / 1000);
-}
 
 function currentLocalDay() {
   return localDate(
@@ -75,14 +73,27 @@ function localDate(value: string) {
   return local.toISOString().slice(0, 16);
 }
 
+const editorial: Partial<Record<string, [string, string]>> = {
+  tasks: ["Less clutter.", "More progress."],
+  email: ["Thoughtfully", "connected."],
+  calendar: ["Make time", "for what matters."],
+  research: ["Stay curious.", "Go deeper."],
+  coding: ["Great ideas.", "Better builds."],
+  browser: ["Explore more.", "Stay in control."],
+  memory: ["Personal.", "By design."],
+  approvals: ["Always", "your decision."],
+};
+
 export default function FunctionalWorkspace({
   workspace,
-  guest,
+  publicMode,
   onAssistant,
+  refreshVersion = 0,
 }: {
   workspace: RecordWorkspace;
-  guest: boolean;
+  publicMode: boolean;
   onAssistant: () => void;
+  refreshVersion?: number;
 }) {
   const config = WORKSPACE_CONFIG[workspace];
   const experience = EXPERIENCE[workspace];
@@ -112,6 +123,11 @@ export default function FunctionalWorkspace({
   const [deadline, setDeadline] = useState("all");
   const [metricsRevision, setMetricsRevision] = useState(0);
 
+  const [applicationTotals, setApplicationTotals] =
+    useState<Record<string, number> | null>(null);
+
+
+
   const [today, setToday] = useState(currentLocalDay);
 
   useEffect(() => {
@@ -122,44 +138,101 @@ export default function FunctionalWorkspace({
     return () => window.clearInterval(timer);
   }, []);
   const [filter, setFilter] = useState("all");
-  const [busy, setBusy] = useState(!guest);
+  const [busy, setBusy] = useState(true);
+
+  useEffect(() => {
+    if (workspace !== "jobs" || busy) return;
+
+    let active = true;
+
+    getWorkspaceCounts()
+      .then(summary => {
+        if (active) {
+          setApplicationTotals(summary.statuses.jobs);
+        }
+      })
+      .catch(() => {
+        if (active) setApplicationTotals(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [workspace, busy, metricsRevision, refreshVersion]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
   const mounted = useRef(false);
   const operation = useRef(false);
+  const loadedVersion = useRef(0);
+
+  useEffect(() => {
+    if (
+      busy ||
+      operation.current ||
+      loadedVersion.current === refreshVersion
+    ) return;
+
+    let active = true;
+    const version = refreshVersion;
+
+    operation.current = true;
+
+    listRecords(workspace, 0)
+      .then(result => {
+        if (!active || !mounted.current) return;
+
+        setRecords(result.records);
+        setNextOffset(result.next_offset);
+        setMetricsRevision(value => value + 1);
+      })
+      .catch(() => {
+        if (active && mounted.current) {
+          setError("Application saved. Use Refresh to reload records.");
+        }
+      })
+      .finally(() => {
+        if (active) {
+          loadedVersion.current = version;
+          operation.current = false;
+        }
+      });
+
+    return () => {
+      active = false;
+      operation.current = false;
+    };
+  }, [refreshVersion, workspace, busy]);
 
   useEffect(() => {
     let active = true;
 
     mounted.current = true;
 
-    if (!guest) {
-      listRecords(workspace)
-        .then(result => {
-          if (!active) return;
+    listRecords(workspace)
+      .then(result => {
+        if (!active) return;
 
-          setRecords(result.records);
-          setNextOffset(result.next_offset);
-        })
-        .catch(() => {
-          if (active) {
-            setError("Unable to load workspace. Use Refresh to retry.");
-          }
-        })
-        .finally(() => {
-          if (active) setBusy(false);
-        });
-    }
+        setRecords(result.records);
+        setNextOffset(result.next_offset);
+      })
+      .catch(() => {
+        if (active) {
+          setError("Unable to load workspace. Use Refresh to retry.");
+        }
+      })
+      .finally(() => {
+        if (active) setBusy(false);
+      });
 
     return () => {
       active = false;
       mounted.current = false;
     };
-  }, [workspace, guest]);
+  }, [workspace]);
 
   async function reconcileAfterMutation() {
-    if (guest || !mounted.current) return;
+    if (!mounted.current) return;
 
     // A mutation can change list ordering and offsets.
     // Never continue pagination using the old offset.
@@ -221,7 +294,7 @@ export default function FunctionalWorkspace({
   }
 
   async function refresh(append = false) {
-    if (guest || operation.current) return;
+    if (operation.current) return;
 
     operation.current = true;
     setBusy(true);
@@ -282,29 +355,11 @@ export default function FunctionalWorkspace({
           : "",
       };
 
-      let saved: WorkspaceRecord;
-
-      if (guest) {
-        const now = currentTimestamp();
-
-        saved = {
-          ...input,
-          id: editing?.id ??
-            crypto.randomUUID(),
-          workspace,
-          revision:
-            (editing?.revision ?? 0) + 1,
-          created_at:
-            editing?.created_at ?? now,
-          updated_at: now,
-        };
-      } else {
-        saved = await saveRecord(
-          workspace,
-          input,
-          editing ?? undefined,
-        );
-      }
+      const saved = await saveRecord(
+        workspace,
+        input,
+        editing ?? undefined,
+      );
 
       if (!mounted.current) return;
 
@@ -318,11 +373,7 @@ export default function FunctionalWorkspace({
       setShowForm(false);
       setEditing(null);
 
-      setNotice(
-        guest
-          ? "Temporary sample record saved."
-          : "Record saved locally.",
-      );
+      setNotice("Record saved.");
 
       await reconcileAfterMutation();
     } catch (failure) {
@@ -346,7 +397,9 @@ export default function FunctionalWorkspace({
     if (busy || operation.current) return;
 
     if (!window.confirm(
-      "Delete this record?",
+      workspace === "jobs"
+        ? "Delete this application and its saved tailored documents? Your master resume will not be deleted."
+        : "Delete this record?",
     )) return;
 
     operation.current = true;
@@ -355,9 +408,7 @@ export default function FunctionalWorkspace({
     setNotice("");
 
     try {
-      if (!guest) {
-        await removeRecord(record);
-      }
+      await removeRecord(record);
 
       if (!mounted.current) return;
 
@@ -412,14 +463,9 @@ export default function FunctionalWorkspace({
         status,
       };
 
-      const saved = guest
-        ? {
-            ...record,
-            ...input,
-            revision: record.revision + 1,
-            updated_at: currentTimestamp(),
-          }
-        : await saveRecord(workspace, input, record);
+      const saved = await saveRecord(
+        workspace, input, record,
+      );
 
       if (!mounted.current) return;
 
@@ -494,21 +540,21 @@ export default function FunctionalWorkspace({
     <div className="fw-workspace wx-workspace" data-kind={workspace}>
       <div className="page-heading">
         <div className="eyebrow">
-          {guest
-            ? "TEMPORARY DEMO"
+          {publicMode
+            ? "PUBLIC WORKSPACE"
             : "PRIVATE WORKSPACE"}
         </div>
 
         <div className="wx-page-title">
           <item.icon size={30}/>
-          <h1>{experience.heading}</h1>
+          <h1>{editorial[workspace]?.[0] ?? experience.heading}{editorial[workspace] && <><br/><span className="aegis-editorial-gradient">{editorial[workspace][1]}</span></>}</h1>
         </div>
         <p>{config.description}</p>
       </div>
 
       <div className="notice">
-        {guest
-          ? "Use fictional information only. Sample records are temporary and reset when leaving this workspace."
+        {publicMode
+          ? "Records are saved in your temporary isolated session. Use non-sensitive sample information."
           : "Records stay in your local database. No external actions or AI requests are triggered."}
       </div>
 
@@ -518,7 +564,7 @@ export default function FunctionalWorkspace({
         filter={filter}
         onFilter={setFilter}
         incomplete={nextOffset !== null}
-        guest={guest}
+        publicMode={publicMode}
         onAssistant={onAssistant}
       />
 
@@ -526,7 +572,7 @@ export default function FunctionalWorkspace({
 
       {workspace === "memory" && (
         <MemoryDiagnostics
-          guest={guest}
+          publicMode={publicMode}
           refreshKey={metricsRevision}
         />
       )}
@@ -548,7 +594,7 @@ export default function FunctionalWorkspace({
       <section className="panel fw-controls wx-toolbar">
         {workspace !== "calendar" && (
         <button
-          className="secondary-button"
+          className="secondary-button fw-primary"
           disabled={busy}
           onClick={newRecord}
         >
@@ -556,15 +602,13 @@ export default function FunctionalWorkspace({
         </button>
         )}
 
-        {!guest && (
-          <button
-            className="secondary-button"
-            disabled={busy}
-            onClick={() => void refresh()}
-          >
-            Refresh
-          </button>
-        )}
+        <button
+          className="secondary-button"
+          disabled={busy}
+          onClick={() => void refresh()}
+        >
+          Refresh
+        </button>
 
         <input
           aria-label="Search records"
@@ -795,7 +839,7 @@ export default function FunctionalWorkspace({
           <h3>{records.length ? "No matching results" : experience.empty}</h3>
           <p>{records.length ? "Try another filter." : experience.hint}</p>
 
-          {!records.length && (
+          {!records.length && workspace === "calendar" && (
             <button
               type="button"
               className="secondary-button"
@@ -807,7 +851,45 @@ export default function FunctionalWorkspace({
         </section>
       )}
 
-      {(workspace === "jobs" || visible.length > 0) && (
+      {workspace === "jobs" && (
+        <nav
+          className="career-stage-board"
+          aria-label="Application stages"
+        >
+          {config.statuses.map(stage => {
+            const count = applicationTotals === null
+              ? null
+              : applicationTotals[stage] ?? 0;
+
+            return (
+              <button
+                type="button"
+                key={stage}
+                aria-pressed={filter === stage}
+                onClick={() => setFilter(
+                  filter === stage ? "all" : stage
+                )}
+              >
+                <span>{formatStatus(stage)}</span>
+                <strong>{busy || count === null ? "—" : count}</strong>
+                <small>
+                  {busy
+                    ? "Loading"
+                    : count === null
+                      ? "Count unavailable"
+                      : count
+                        ? count === 1
+                          ? "Application"
+                          : "Applications"
+                        : "No applications"}
+                </small>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {((workspace === "jobs" && !busy) || visible.length > 0) && (
       <WorkspaceCollection
         workspace={workspace}
         records={visible}
@@ -943,6 +1025,15 @@ export default function FunctionalWorkspace({
                 {workspace === "memory" ? "Forget" : "Delete"}
               </button>
             </div>
+
+            {workspace === "jobs" && (
+              <ApplicationDocuments
+                key={`${record.id}:${record.revision}`}
+                applicationId={record.id}
+                revision={record.revision}
+                disabled={busy}
+              />
+            )}
           </article>
         )}
       />
@@ -951,10 +1042,10 @@ export default function FunctionalWorkspace({
 
       <IntegrationPanel
         workspace={workspace}
-        guest={guest}
+
       />
 
-      {!guest && nextOffset !== null && (
+      {nextOffset !== null && (
         <button
           className="secondary-button"
           disabled={busy}

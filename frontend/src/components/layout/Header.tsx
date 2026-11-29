@@ -1,6 +1,12 @@
 "use client";
 
+import { useContext } from "react";
+import { SessionActionContext } from "@/components/auth/SessionAction";
+
 import { Moon, Sun, Shield } from "lucide-react";
+import type { Workspace } from "@/lib/navigation";
+import CommandPalette from "@/components/ui/CommandPalette";
+import { Button } from "@/components/ui/WorkspaceUI";
 
 interface HeaderProps {
   title: string;
@@ -8,6 +14,8 @@ interface HeaderProps {
   themeDisabled?: boolean;
   guest?: boolean;
   onToggleTheme: () => void;
+  onNavigate: (workspace: Workspace) => void;
+  commandDisabled?: boolean;
 }
 
 export default function Header({
@@ -16,7 +24,10 @@ export default function Header({
   themeDisabled = false,
   guest = false,
   onToggleTheme,
+  onNavigate,
+  commandDisabled,
 }: HeaderProps) {
+  const sessionAction = useContext(SessionActionContext);
   return (
     <header className="topbar">
       <div className="breadcrumb">
@@ -24,19 +35,26 @@ export default function Header({
       </div>
 
       <div className="header-actions">
-        <span className="mode-label">
-          <Shield size={14} />
-          {guest ? "Guest workspace" : "Owner workspace"}
-        </span>
+        <CommandPalette
+          onNavigate={onNavigate}
+          disabled={commandDisabled}
+        />
+        {guest && (
+          <span className="mode-label">
+            <Shield size={14}/>
+            Guest workspace
+          </span>
+        )}
+        {sessionAction}
 
-        <button
-          className="icon-button"
+        <Button
+          variant="icon"
           disabled={themeDisabled}
           onClick={onToggleTheme}
           aria-label="Toggle color theme"
         >
           {dark ? <Sun size={19} /> : <Moon size={19} />}
-        </button>
+        </Button>
       </div>
     </header>
   );

@@ -4,6 +4,7 @@ export const SETTINGS_SECTIONS = [
   "general",
   "ai",
   "integrations",
+  "agents",
   "security",
   "privacy",
   "storage",
@@ -25,7 +26,12 @@ export function readWorkspaceLocation(
     window.location.search
   );
 
-  const requestedWorkspace = params.get("workspace");
+  const requestedWorkspace =
+    window.location.pathname === "/career"
+      ? "jobs"
+      : window.location.pathname === "/assistant"
+        ? "chat"
+        : params.get("workspace");
   const requestedSection = params.get("section");
 
   const workspace: Workspace = navigation.some(
@@ -55,7 +61,16 @@ export function writeWorkspaceLocation(
 ) {
   const url = new URL(window.location.href);
 
-  url.searchParams.set("workspace", workspace);
+  if (workspace === "jobs") {
+    url.pathname = "/career";
+    url.searchParams.delete("workspace");
+  } else if (workspace === "chat") {
+    url.pathname = "/assistant";
+    url.searchParams.delete("workspace");
+  } else {
+    url.pathname = "/";
+    url.searchParams.set("workspace", workspace);
+  }
 
   if (workspace === "settings") {
     url.searchParams.set("section", section);

@@ -17,7 +17,7 @@ export const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "chat", label: "AI Assistant", icon: MessageSquare },
   { id: "tasks", label: "Tasks", icon: ListTodo },
-  { id: "jobs", label: "Job Search", icon: BriefcaseBusiness },
+  { id: "jobs", label: "Career", icon: BriefcaseBusiness },
   { id: "email", label: "Email", icon: Mail },
   { id: "calendar", label: "Calendar", icon: CalendarDays },
   { id: "research", label: "Research", icon: Search },

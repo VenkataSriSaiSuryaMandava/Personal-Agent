@@ -127,12 +127,6 @@ button.wx-metric:hover,
   flex: 1;
 }
 
-.wx-toolbar > button:first-child {
-  background: #2563eb;
-  color: white;
-  border-color: transparent;
-}
-
 .wx-calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));

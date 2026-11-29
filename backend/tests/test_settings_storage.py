@@ -38,7 +38,7 @@ def test_schema_version(settings_database):
 
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 6
+        ).fetchone()[0] == 11
 
 
 def test_default_settings(settings_database):
@@ -291,6 +291,15 @@ def test_migration_from_version_two_preserves_owner(
 
     with connect(settings_database) as connection:
 
+        connection.execute("DROP TABLE IF EXISTS application_documents")
+        connection.execute("DROP TABLE IF EXISTS job_import_references")
+        connection.execute("DROP TABLE IF EXISTS discovery_provider_throttle")
+        connection.execute("DROP TABLE job_application_links")
+        connection.execute("DROP TABLE job_listings")
+        connection.execute("DROP TABLE job_sources")
+        connection.execute("DROP TABLE career_audit_events")
+        connection.execute("DROP TABLE resume_versions")
+        connection.execute("DROP TABLE career_profiles")
         connection.execute("DROP TABLE workspace_records")
         connection.execute("DROP TABLE workspace_audit_events")
         connection.execute("DROP TABLE conversation_turns")
@@ -318,6 +327,10 @@ def test_migration_from_version_two_preserves_owner(
             VALUES ('gemini', 100)
         """)
 
+        # Remove schema 9 tables from historical test fixture.
+        connection.execute("DROP TABLE workflow_events")
+        connection.execute("DROP TABLE workflow_steps")
+        connection.execute("DROP TABLE workflow_runs")
         connection.execute("PRAGMA user_version = 2")
 
     initialize_database(settings_database)
@@ -344,6 +357,10 @@ def test_migration_failure_rolls_back(settings_database):
     with connect(settings_database) as connection:
 
         connection.execute("DROP TABLE application_settings")
+        # Remove schema 9 tables from historical test fixture.
+        connection.execute("DROP TABLE workflow_events")
+        connection.execute("DROP TABLE workflow_steps")
+        connection.execute("DROP TABLE workflow_runs")
         connection.execute("PRAGMA user_version = 2")
 
     with pytest.raises(sqlite3.OperationalError):

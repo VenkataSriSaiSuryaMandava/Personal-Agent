@@ -169,8 +169,8 @@
   border: 0;
   border-radius: 8px;
   padding: 12px 17px;
-  color: #fff;
-  background: #2563eb;
+  color: var(--aegis-sage-ink, #1d3023);
+  background: var(--primary);
   font-size: 13px;
   font-weight: 600;
 }
@@ -515,8 +515,8 @@
 }
 
 .as-toggle[data-on="true"] {
-  background: #2563eb;
-  border-color: #2563eb;
+  background: var(--primary);
+  border-color: var(--primary);
 }
 
 .as-toggle[data-on="true"][data-emergency="true"] {

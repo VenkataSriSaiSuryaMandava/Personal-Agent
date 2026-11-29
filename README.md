@@ -4,7 +4,7 @@ A privacy-first, local-first personal AI assistant designed to bring
 intelligence, productivity, research and task automation into a
 unified workspace.
 
-![Version](https://img.shields.io/badge/Version-v0.3.0-blue)
+![Version](https://img.shields.io/badge/Version-v0.4.0-blue)
 ![Next.js](https://img.shields.io/badge/Next.js-16-black)
 ![Python](https://img.shields.io/badge/Python-3.12-blue)
 ![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688)
@@ -363,6 +363,7 @@ not sustained production performance guarantees.
 | v0.1.0 | Initial MVP and isolated public demo |
 | v0.2.0 | Owner AI, shared runtime, settings and persistent conversations |
 | v0.3.0 | Functional personal workspaces and security hardening |
+| v0.4.0 | Career intelligence and application preparation |
 | v0.4.0 | Job search workflows |
 | v0.5.0 | Advanced tasks, memory and controlled approvals |
 | v0.6.0+ | External integrations and controlled automation |
@@ -374,6 +375,7 @@ Later roadmap items are planned, not implemented.
 - [v0.1.0](https://github.com/VenkataSriSaiSuryaMandava/Personal-Agent/releases/tag/v0.1.0): Initial public release.
 - [v0.2.0](docs/releases/v0.2.0.md): Persistent intelligence workspace.
 - [v0.3.0](docs/releases/v0.3.0.md): Functional personal workspaces.
+- [v0.4.0](docs/RELEASE-v0.4.0.md): Career Intelligence & Productivity.
 
 Development source and hosted deployment may be on different
 versions. Production promotion requires explicit approval.
@@ -414,3 +416,50 @@ Software Engineering | Distributed Systems | Applied AI
 GitHub: https://github.com/VenkataSriSaiSuryaMandava
 
 Live demo: https://aegis-ai-369j.onrender.com
+
+
+## v0.4.0 — Career Intelligence & Productivity
+
+The v0.4.0 release candidate extends Aegis AI with:
+
+- Cinematic landing experience and unified Sage interface.
+- Dedicated Career workspace.
+- Personal profile and independent master resume library.
+- Supported direct job URL imports and advanced discovery filters.
+- Evidence-based job compatibility and personalized recommendations.
+- Six-stage application tracking.
+- Companies, recruiter contacts and local Outreach drafts.
+- Versioned application documents and cover letters.
+- Native DOCX, TXT and browser PDF export.
+- SQLite schema version 11.
+- Integration authorization foundation.
+
+### Release validation
+
+- 1,372 backend regression tests passed.
+- Frontend production build, ESLint and TypeScript passed.
+- Private database backup and migration verified.
+- Local Docker runtime and protected gateway routes validated.
+
+### Known limitations
+
+Career usability and some functionality require further refinement.
+External sending, automated recruiter verification and autonomous
+execution are not included in this release.
+
+### v0.5.0 roadmap
+
+- Career functional and usability improvements.
+- Encrypted OAuth credential management.
+- Secure external execution approvals.
+- Gmail, Outlook and Calendar integrations.
+- Permitted LinkedIn integration.
+- Company and recruiter research.
+- Scheduled workflows and agent automation.
+
+### Deployment policy
+
+The same approved application source, interface and workspaces
+are used for private and public runtimes. Owner and Guest
+permissions remain distinct, with isolated Guest storage and
+no access to private Owner data.

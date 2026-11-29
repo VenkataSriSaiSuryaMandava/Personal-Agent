@@ -216,6 +216,12 @@ def test_disable_retention_preserves_existing_history(db):
 def test_migration_preserves_owner_and_settings(db):
     # Reconstruct the previous schema using test data.
     with connect(db) as connection:
+        connection.execute("DROP TABLE job_application_links")
+        connection.execute("DROP TABLE job_listings")
+        connection.execute("DROP TABLE job_sources")
+        connection.execute("DROP TABLE career_audit_events")
+        connection.execute("DROP TABLE resume_versions")
+        connection.execute("DROP TABLE career_profiles")
         connection.execute("DROP TABLE workspace_records")
         connection.execute("DROP TABLE workspace_audit_events")
         connection.execute(
@@ -224,6 +230,13 @@ def test_migration_preserves_owner_and_settings(db):
         connection.execute(
             "DROP TABLE conversations"
         )
+        # Remove schema 9 tables from historical test fixture.
+        connection.execute("DROP TABLE workflow_events")
+        connection.execute("DROP TABLE workflow_steps")
+        connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE application_documents")
+        connection.execute("DROP TABLE job_import_references")
+        connection.execute("DROP TABLE discovery_provider_throttle")
         connection.execute(
             "PRAGMA user_version = 3"
         )
@@ -244,7 +257,7 @@ def test_migration_preserves_owner_and_settings(db):
             "SELECT COUNT(*) FROM users"
         ).fetchone()[0]
 
-    assert version == 6
+    assert version == 11
     assert owner_count == 1
 
 

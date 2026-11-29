@@ -7,17 +7,24 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import { PanelLeft, MessageSquare } from "lucide-react";
+import { PanelLeft, MessageSquare, BriefcaseBusiness, Settings2 } from "lucide-react";
 
+import { useVisualMotion } from "@/lib/appearance-motion";
+import { useBrowserAppearance, setBrowserAppearance, readBrowserAppearance as browserAppearanceAtLoad } from "@/lib/browser-appearance";
 import AuthGate from "@/components/auth/AuthGate";
 import Sidebar from "@/components/layout/Sidebar";
 import Header from "@/components/layout/Header";
-import StatusCard from "@/components/dashboard/StatusCard";
+import {
+  Button,
+  Notification,
+  WorkspaceSkeleton,
+} from "@/components/ui/WorkspaceUI";
 import Conversation from "@/components/dashboard/Conversation";
 import SystemStatus from "@/components/dashboard/SystemStatus";
 import Approvals from "@/components/dashboard/Approvals";
 import SettingsWorkspace from "@/components/settings/SettingsWorkspace";
 import FunctionalWorkspace from "@/components/workspaces/FunctionalWorkspace";
+import CareerWorkspace from "@/components/workspaces/CareerWorkspace";
 import WorkspaceSummary from "@/components/workspaces/WorkspaceSummary";
 
 import {
@@ -39,28 +46,6 @@ import {
   type SecurityPreferences,
   type SettingsSnapshot,
 } from "@/lib/settings";
-
-const GUEST_SETTINGS: SettingsSnapshot = {
-  settings: {
-    theme: "dark",
-    startup_workspace: "overview",
-    response_style: "balanced",
-    primary_provider: "gemini",
-    fallback_provider: "groq",
-    fallback_enabled: false,
-    cloud_enabled: false,
-    retain_conversations: false,
-    emergency_stop: false,
-  },
-  revision: 1,
-  updated_at: 0,
-  editable_fields: [
-    "theme",
-    "startup_workspace",
-    "response_style",
-  ],
-  security_enforcement_active: true,
-};
 
 function subscribeColorScheme(callback: () => void) {
   const media = window.matchMedia(
@@ -85,22 +70,19 @@ function serverColorScheme() {
 }
 
 export default function WorkspaceApp({
-  ownerAvailable,
+  publicMode,
 }: {
-  ownerAvailable: boolean;
+  publicMode: boolean;
 }) {
-  if (!ownerAvailable) {
-    return <Dashboard guest />;
-  }
-
   return (
-    <AuthGate guestContent={<Dashboard guest />}>
-      <Dashboard />
+    <AuthGate publicMode={publicMode}>
+      {guest => <Dashboard publicMode={publicMode || guest} />}
     </AuthGate>
   );
 }
 
-function Dashboard({ guest = false }: { guest?: boolean }) {
+function Dashboard({ publicMode }: { publicMode: boolean }) {
+  const motion = useVisualMotion();
   const [active, setActive] =
     useState<Workspace>("overview");
 
@@ -111,15 +93,14 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
     useState<SettingsSnapshot | null>(null);
 
   const [collapsed, setCollapsed] = useState(false);
-  const [loading, setLoading] = useState(!guest);
-  const [guestSnapshot, setGuestSnapshot] =
-    useState<SettingsSnapshot>(GUEST_SETTINGS);
+  const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
 
   const operation = useRef(false);
   const navigationRevision = useRef(0);
+  const workspaceContent = useRef<HTMLDivElement>(null);
 
   function clearNavigationNotice() {
     navigationRevision.current += 1;
@@ -133,9 +114,8 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
     serverColorScheme
   );
 
-  const theme = guest
-    ? guestSnapshot.settings.theme
-    : snapshot?.settings.theme ?? "dark";
+  const browserAppearance = useBrowserAppearance();
+  const theme = browserAppearance ?? snapshot?.settings.theme ?? "system";
 
   const dark = theme === "system"
     ? systemDark
@@ -146,29 +126,6 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
   )!;
 
   useEffect(() => {
-    if (guest) {
-      let mounted = true;
-
-      queueMicrotask(() => {
-        if (!mounted) return;
-
-        const location = readWorkspaceLocation("overview");
-
-        setActive(location.workspace);
-        setSettingsSection(location.section);
-
-        writeWorkspaceLocation(
-          location.workspace,
-          location.section,
-          true
-        );
-      });
-
-      return () => {
-        mounted = false;
-      };
-    }
-
     let mounted = true;
 
     getSettings()
@@ -176,6 +133,7 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
         if (!mounted) return;
 
         setSnapshot(result);
+        if (!browserAppearanceAtLoad()) setBrowserAppearance(result.settings.theme);
 
         const location = readWorkspaceLocation(
           result.settings.startup_workspace
@@ -210,10 +168,11 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
     return () => {
       mounted = false;
     };
-  }, [guest]);
+  }, []);
 
   useEffect(() => {
     function restoreLocation() {
+      workspaceContent.current?.scrollTo({ top: 0, behavior: "instant" });
       navigationRevision.current += 1;
       setMessage("");
       setFailed(false);
@@ -239,8 +198,15 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
     };
   }, [snapshot?.settings.startup_workspace]);
 
+  useEffect(() => {
+    const element = workspaceContent.current;
+    if (!element || loading || !motion || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const animation = element.animate([{opacity: .68}, {opacity: 1}], {duration: 260, easing: "ease-out"});
+    return () => animation.cancel();
+  }, [active, settingsSection, loading, motion]);
+
   function navigate(workspace: Workspace) {
-    window.scrollTo({ top: 0, behavior: "instant" });
+    workspaceContent.current?.scrollTo({ top: 0, behavior: "instant" });
     clearNavigationNotice();
 
     const section =
@@ -258,8 +224,9 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
   }
 
   function navigateSettings(section: SettingsSection) {
-    window.scrollTo({ top: 0, behavior: "instant" });
+    workspaceContent.current?.scrollTo({ top: 0, behavior: "instant" });
     clearNavigationNotice();
+    setActive("settings");
     setSettingsSection(section);
 
     writeWorkspaceLocation(
@@ -309,86 +276,24 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
     }
   }
 
-  async function saveGuest(
-    changes: Partial<GeneralPreferences & SecurityPreferences>
-  ): Promise<boolean> {
-    if (!guest) return false;
-
-    // Only general preferences can be changed in Guest mode.
-    const allowed = new Set([
-      "theme",
-      "startup_workspace",
-      "response_style",
-    ]);
-
-    if (Object.keys(changes).some(
-      field => !allowed.has(field)
-    )) {
-      return false;
-    }
-
-    setGuestSnapshot(previous => ({
-      ...previous,
-      settings: {
-        ...previous.settings,
-        theme: changes.theme ?? previous.settings.theme,
-        startup_workspace:
-          changes.startup_workspace ??
-          previous.settings.startup_workspace,
-        response_style:
-          changes.response_style ??
-          previous.settings.response_style,
-      },
-      revision: previous.revision + 1,
-      updated_at: Math.floor(Date.now() / 1000),
-    }));
-
-    setFailed(false);
-    setMessage("Guest preview preferences saved temporarily.");
-
-    return true;
-  }
-
-  async function resetGuest(): Promise<boolean> {
-    return saveGuest({
-      theme: GUEST_SETTINGS.settings.theme,
-      startup_workspace:
-        GUEST_SETTINGS.settings.startup_workspace,
-      response_style:
-        GUEST_SETTINGS.settings.response_style,
-    });
-  }
-
-  async function reloadGuest(): Promise<boolean> {
-    if (!guest) return false;
-
-    setGuestSnapshot(previous => ({
-      ...previous,
-      revision: previous.revision + 1,
-    }));
-
-    setFailed(false);
-    setMessage("Guest preview preferences reloaded.");
-
-    return true;
-  }
-
   async function save(
     changes: Partial<GeneralPreferences & SecurityPreferences>
   ) {
     if (!snapshot) return false;
 
-    return perform(
+    const ok = await perform(
       () => updateSettings(changes, snapshot.revision),
-      "Preferences saved locally."
+      "Preferences saved."
     );
+    if (ok && changes.theme) setBrowserAppearance(changes.theme);
+    return ok;
   }
 
   async function reset() {
     if (!snapshot) return false;
 
     return perform(
-      () => resetSettings(snapshot.revision),
+      async () => { const result = await resetSettings(snapshot.revision); setBrowserAppearance(result.settings.theme); return result; },
       "General preferences restored."
     );
   }
@@ -400,17 +305,45 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
     );
   }
 
+
+  if (active === "jobs") {
+    return (
+      <div
+        className="career-standalone"
+        data-theme={dark ? "dark" : "light"}
+        data-visual-motion={motion ? "on" : "off"}
+        data-workspace="jobs"
+      >
+        <CareerWorkspace
+                  standalone
+                  dark={dark}
+                  themeDisabled={loading || busy || !snapshot}
+                  onToggleTheme={() => {
+                    void save({ theme: dark ? "light" : "dark" });
+                  }}
+                  onBack={() => navigate("overview")}
+                  publicMode={publicMode}
+                  onAssistant={() => navigate("chat")}
+                />
+      </div>
+    );
+  }
+
   return (
     <div
       className="app-shell ac-shell"
       data-theme={dark ? "dark" : "light"}
+        data-visual-motion={motion ? "on" : "off"}
       data-sidebar={collapsed ? "collapsed" : "expanded"}
       data-workspace={active}
     >
-      <Sidebar active={active} onNavigate={navigate}/>
+      {active !== "chat" && <Sidebar active={active} onNavigate={navigate}/>}
 
       <main className="main-content">
         <div className="ac-topbar-wrap">
+          {active === "chat" ? (
+            <button type="button" className="secondary-button" onClick={() => navigate("overview")}>← Back to Aegis</button>
+          ) : (
           <button
             className="icon-button ac-sidebar-toggle"
             aria-label={
@@ -421,50 +354,32 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
           >
             <PanelLeft size={19}/>
           </button>
+          )}
 
           <Header
             title={current.label}
             dark={dark}
-            guest={guest}
-            themeDisabled={loading || busy || (!guest && !snapshot)}
+            guest={publicMode}
+            onNavigate={navigate}
+            commandDisabled={loading}
+            themeDisabled={loading || busy || !snapshot}
             onToggleTheme={() => {
-              if (guest) {
-                void saveGuest({
-                  theme: dark ? "light" : "dark",
-                });
-                return;
-              }
               void save({ theme: dark ? "light" : "dark" });
             }}
           />
         </div>
 
-        <div className="workspace-content ac-workspace">
+        <div className="workspace-content ac-workspace" ref={workspaceContent}>
           {message && (
-            <div
-              className={
-                failed
-                  ? "as-error as-global-message"
-                  : "as-global-message muted"
-              }
-              role={failed ? "alert" : "status"}
-            >
-              {message}
-              {" "}
-              <button
-                type="button"
-                className="secondary-button"
-                onClick={() => setMessage("")}
-              >
-                Dismiss
-              </button>
-            </div>
+            <Notification
+              message={message}
+              failed={failed}
+              onDismiss={() => setMessage("")}
+            />
           )}
 
           {loading ? (
-            <section className="panel" role="status">
-              Loading workspace preferences…
-            </section>
+            <WorkspaceSkeleton />
           ) : (
             <>
               <div
@@ -472,11 +387,12 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
                 hidden={active !== "chat"}
               >
                 <Conversation
-                  guest={guest}
-                  retain={!guest &&
+                  guest={publicMode}
+                  retain={!publicMode &&
                     snapshot?.settings.retain_conversations === true}
                 />
               </div>
+
 
               {active === "overview" && (
                 <>
@@ -484,125 +400,73 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
                     <div className="eyebrow">
                       SYSTEM OVERVIEW
                     </div>
-                    <h1>Your command center.</h1>
+                    <h1>Make more<br/><span className="aegis-editorial-gradient">of every day.</span></h1>
                     <p>
                       View service status, security controls
                       and available features.
                     </p>
                   </div>
 
-                  <div className="stats-grid">
-                    <StatusCard
-                      title="AI provider"
-                      value={guest ? "Disabled" : "Gemini"}
-                      description={
-                        guest
-                          ? "Sign in as Owner to use AI"
-                          : "Gemini conversational AI"
-                      }
-                    />
-                    <StatusCard
-                      title="Task engine"
-                      value="Manual"
-                      description="Tasks and deadlines"
-                    />
-                    <StatusCard
-                      title="Integrations"
-                      value="Offline"
-                      description="External accounts not connected"
-                    />
-                    <StatusCard
-                      title="Execution"
-                      value="Off"
-                      description="Text responses only"
-                    />
+                  <div className="aegis-launch-grid">
+                    <section className="panel ac-overview-card">
+                      <MessageSquare size={24}/>
+                      <h2>Start a conversation</h2>
+                      <p>{publicMode
+                        ? "AI is disabled in this session."
+                        : "Ask questions, explore ideas and work through code."}</p>
+                      <Button variant="primary" onClick={() => navigate("chat")}>
+                        {publicMode ? "Open Chat" : "Ask Aegis →"}
+                      </Button>
+                    </section>
+                    <section className="panel ac-overview-card">
+                      <BriefcaseBusiness size={24}/>
+                      <h2>Advance your career</h2>
+                      <p>Discover roles, manage applications and prepare documents.</p>
+                      <Button variant="primary" onClick={() => navigate("jobs")}>
+                        Open Career →
+                      </Button>
+                    </section>
+                    <section className="panel ac-overview-card">
+                      <Settings2 size={24}/>
+                      <h2>Control your workspace</h2>
+                      <p>Manage preferences, providers and security controls.</p>
+                      <Button variant="secondary" onClick={() => navigate("settings")}>
+                        Open Settings →
+                      </Button>
+                    </section>
                   </div>
 
-                  <div className="dashboard-grid">
+                  <div className="dashboard-grid aegis-overview-grid">
                     <div className="right-column">
-                      <section className="panel ac-overview-card">
-                        <MessageSquare size={26}/>
-                        <h2>Start a conversation</h2>
-                        <p>
-                          Ask questions, compare ideas and
-                          generate code with the AI assistant.
-                        </p>
-                        <button
-                          className="secondary-button"
-                          onClick={() => navigate("chat")}
-                        >
-                          Ask Aegis →
-                        </button>
-                      </section>
-
-
-
-                      <section className="panel ac-overview-card">
-                        <h2>Control your workspace</h2>
-                        <p>
-                          Configure preferences, inspect providers
-                          and review settings activity.
-                        </p>
-                        <button
-                          className="secondary-button"
-                          onClick={() => navigate("settings")}
-                        >
-                          Open Settings →
-                        </button>
-                      </section>
+                      <WorkspaceSummary onNavigate={navigate}/>
+                      <Approvals onOpen={() => navigate("approvals")}/>
                     </div>
-
                     <div className="right-column">
-                      <WorkspaceSummary
-                        guest={guest}
-                        onNavigate={navigate}
-                      />
-                      {guest ? (
-                        <section className="panel">
-                          <div className="panel-heading">
-                            <h2>System status</h2>
-                          </div>
-                          <div className="service-row">
-                            Workspace <small>Guest preview</small>
-                          </div>
-                          <div className="service-row">
-                            AI provider <small>Disabled</small>
-                          </div>
-                          <div className="service-row">
-                            Private data <small>No access</small>
-                          </div>
-                          <div className="service-row">
-                            Execution <small>Disabled</small>
-                          </div>
-                        </section>
-                      ) : (
-                        <SystemStatus />
-                      )}
-                      <Approvals
-                        onOpen={() => navigate("approvals")}
-                      />
+                      <SystemStatus/>
+                      <section className="panel">
+                        <div className="panel-heading"><h2>Agent execution</h2></div>
+                        <p className="muted">
+                          Local career operations are available.
+                          Automatic scheduling is not enabled.
+                          External accounts are not connected.
+                        </p>
+                        <button type="button" className="secondary-button"
+                          onClick={() => navigateSettings("agents")}>
+                          Open agent diagnostics
+                        </button>
+                      </section>
                     </div>
                   </div>
                 </>
               )}
 
               {active === "settings" && (
-                guest ? (
+                snapshot ? (
                   <SettingsWorkspace
-                    guest
+                    publicMode={publicMode}
                     section={settingsSection}
                     onSectionChange={navigateSettings}
-                    snapshot={guestSnapshot}
-                    busy={false}
-                    onSave={saveGuest}
-                    onReset={resetGuest}
-                    onReload={reloadGuest}
-                  />
-                ) : snapshot ? (
-                  <SettingsWorkspace
-                    section={settingsSection}
-                    onSectionChange={navigateSettings}
-                    snapshot={snapshot}
+                    snapshot={{...snapshot, settings:{...snapshot.settings, theme}}}
                     busy={busy}
                     onSave={save}
                     onReset={reset}
@@ -625,13 +489,17 @@ function Dashboard({ guest = false }: { guest?: boolean }) {
                 )
               )}
 
+
+
+
               {active !== "chat" &&
                active !== "overview" &&
-               active !== "settings" && (
+               active !== "settings" &&
+               (
                 <FunctionalWorkspace
                   key={active}
                   workspace={active}
-                  guest={guest}
+                  publicMode={publicMode}
                   onAssistant={() => navigate("chat")}
                 />
               )}

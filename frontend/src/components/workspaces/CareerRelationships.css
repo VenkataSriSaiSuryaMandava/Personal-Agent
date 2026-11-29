@@ -1,0 +1,173 @@
+
+.relationship-workspace {
+  display: grid;
+  gap: 18px;
+}
+
+.relationship-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.relationship-heading h2,
+.relationship-heading h3 {
+  margin: 0 0 5px;
+}
+
+.relationship-heading p {
+  margin: 0;
+}
+
+.relationship-search {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.relationship-search input {
+  flex: 1;
+  min-width: 0;
+}
+
+.relationship-layout {
+  display: grid;
+  grid-template-columns: minmax(190px, 1fr) minmax(0, 2fr);
+  gap: 18px;
+  align-items: start;
+}
+
+.relationship-list,
+.relationship-detail,
+.relationship-form {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  align-content: start;
+}
+
+.relationship-list {
+  max-height: 65vh;
+  overflow-y: auto;
+}
+
+.relationship-item {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 12px;
+  white-space: normal;
+}
+
+.relationship-item span {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.relationship-item small {
+  opacity: .72;
+}
+
+.relationship-item[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.relationship-detail {
+  border: 1px solid var(--border, currentColor);
+  border-radius: 12px;
+  padding: 18px;
+}
+
+.relationship-record {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border, transparent);
+}
+
+.relationship-record p {
+  margin: 4px 0 0;
+}
+
+.relationship-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.relationship-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.relationship-form input,
+.relationship-form select,
+.relationship-form textarea {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.relationship-form textarea {
+  resize: vertical;
+}
+
+@media (max-width: 850px) {
+  .relationship-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .relationship-list {
+    max-height: 320px;
+  }
+}
+
+@media (max-width: 540px) {
+  .relationship-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+
+/* AEGIS_CONTACTS_UI */
+
+.relationship-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.relationship-tabs button[aria-pressed="true"] {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.relationship-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.relationship-verification {
+  display: grid;
+  gap: 7px;
+  border: 1px solid var(--border, transparent);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.relationship-verification small {
+  opacity: .75;
+}
