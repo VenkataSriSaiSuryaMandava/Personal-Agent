@@ -46,6 +46,7 @@ import type {
 } from "@/lib/workspace-location";
 
 import "./SettingsWorkspace.css";
+import { useVisualMotion, setVisualMotion } from "@/lib/appearance-motion";
 
 const SECTIONS = [
   { id: "general", title: "General", icon: SlidersHorizontal },
@@ -126,6 +127,7 @@ function GeneralSettings({
   onReset,
 }: Props) {
   const saved = snapshot.settings;
+  const motion = useVisualMotion();
 
   const [draft, setDraft] = useState<GeneralPreferences>({
     theme: saved.theme,
@@ -176,12 +178,17 @@ function GeneralSettings({
                 theme: option.value,
               }))}
             >
-              <option.icon size={23} />
+              <span className="aegis-theme-thumbnail" data-preview={option.value} aria-hidden="true"><i/><b><em/><em/></b></span>
+              <option.icon size={19} />
               {option.label}
             </button>
           ))}
         </div>
       </div>
+
+      <SettingRow title="Motion effects" description="Browser-local presentation preference. Reduced motion is always respected.">
+        <input type="checkbox" aria-label="Motion effects" checked={motion} onChange={event => setVisualMotion(event.target.checked)}/>
+      </SettingRow>
 
       <div className="as-field">
         <label htmlFor="aegis-startup">
@@ -813,7 +820,7 @@ export default function SettingsWorkspace(
     <div className="as-workspace">
       <div className="page-heading">
         <div className="eyebrow">CONTROL CENTER</div>
-        <h1>Settings</h1>
+        <h1>Make it<br/><span className="aegis-editorial-gradient">truly yours.</span></h1>
         <p>
           Manage your preferences, providers and local workspace.
         </p>

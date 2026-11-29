@@ -346,6 +346,7 @@ export type WorkspaceSummaryData = {
     memory_payload_bytes: number;
     conversation_count: number;
     database_page_bytes: number;
+    allocation_breakdown?: Record<string, number> | null;
   };
 };
 

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import "./premium.css";
+import "./unified-theme.css";
 
 export const metadata: Metadata = {
   title: "Aegis | Personal Agent",

@@ -6,7 +6,7 @@ from pydantic import ValidationError
 
 from aegis.services.agents.permissions import (
     CapabilityDenied,
-    authorize_local_capability,
+    authorize_workflow_capability,
 )
 from aegis.services.agents.registry import resolve_capability
 from aegis.storage import workflows as storage
@@ -67,7 +67,7 @@ def execute_workflow(
                 "Invalid workflow capability"
             )
 
-        capability = authorize_local_capability(
+        capability = authorize_workflow_capability(
             expected,
             emergency_stop=load_settings(path)
                 .settings.emergency_stop,
@@ -76,7 +76,10 @@ def execute_workflow(
 
         if (
             capability.version != step["capability_version"]
-            or not capability.retry_safe
+            or (
+                not capability.retry_safe
+                and expected != "career.refresh_source"
+            )
             or expected not in handlers
         ):
             raise CapabilityDenied(
@@ -100,7 +103,7 @@ def execute_workflow(
         try:
             reauthorize()
 
-            authorize_local_capability(
+            authorize_workflow_capability(
                 expected,
                 emergency_stop=load_settings(path)
                     .settings.emergency_stop,
@@ -126,7 +129,10 @@ def execute_workflow(
 
             input_field = (
                 "source_id"
-                if expected == "career.company_summary"
+                if expected in {
+                    "career.company_summary",
+                    "career.refresh_source",
+                }
                 else "listing_id"
             )
 
@@ -170,7 +176,7 @@ def execute_workflow(
         reauthorize()
 
         try:
-            authorize_local_capability(
+            authorize_workflow_capability(
                 expected,
                 emergency_stop=load_settings(path)
                     .settings.emergency_stop,

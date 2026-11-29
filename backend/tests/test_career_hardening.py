@@ -247,6 +247,9 @@ def test_migration_failure_rolls_back(
         c.execute("DROP TABLE workflow_events")
         c.execute("DROP TABLE workflow_steps")
         c.execute("DROP TABLE workflow_runs")
+        c.execute("DROP TABLE application_documents")
+        c.execute("DROP TABLE job_import_references")
+        c.execute("DROP TABLE discovery_provider_throttle")
         c.execute("PRAGMA user_version = 6")
 
     with pytest.raises(sqlite3.OperationalError):

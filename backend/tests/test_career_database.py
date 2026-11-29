@@ -22,7 +22,7 @@ def test_career_schema(authenticated_environment):
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 9
+        ).fetchone()[0] == 10
 
         tables = {
             row[0]
@@ -58,6 +58,9 @@ def test_v6_migration_preserves_existing_data(
         c.execute("DROP TABLE workflow_events")
         c.execute("DROP TABLE workflow_steps")
         c.execute("DROP TABLE workflow_runs")
+        c.execute("DROP TABLE application_documents")
+        c.execute("DROP TABLE job_import_references")
+        c.execute("DROP TABLE discovery_provider_throttle")
         c.execute("PRAGMA user_version = 6")
 
         before = [
@@ -78,7 +81,7 @@ def test_v6_migration_preserves_existing_data(
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 9
+        ).fetchone()[0] == 10
 
         assert [
             tuple(row)

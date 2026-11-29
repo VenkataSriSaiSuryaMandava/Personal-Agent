@@ -1,0 +1,59 @@
+.job-import-panel {
+  display: grid;
+  gap: 14px;
+  margin-block: 16px;
+  padding: 16px;
+  border: 1px solid currentColor;
+  border-color: color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 12px;
+}
+
+.job-import-panel form,
+.job-import-panel fieldset,
+.job-import-panel label,
+.job-import-result {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.job-import-panel fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.job-import-panel input,
+.job-import-panel textarea,
+.job-import-panel select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.job-import-panel textarea {
+  resize: vertical;
+}
+
+.job-import-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.job-import-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.job-import-result {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .job-import-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

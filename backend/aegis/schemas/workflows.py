@@ -20,6 +20,7 @@ WorkflowStatus = Literal[
 CapabilityName = Literal[
     "career.company_summary",
     "career.match_listing",
+    "career.refresh_source",
 ]
 
 AgentName = Literal[
@@ -56,10 +57,35 @@ class MatchListingInput(StrictContract):
     listing_id: UUID
 
 
+class RefreshSourceInput(StrictContract):
+    source_id: UUID
+    expected_revision: int = Field(
+        ge=1, le=9007199254740991,
+    )
+
+
+class RefreshSourceResult(StrictContract):
+    result: Literal[
+        "success", "cached", "cooldown",
+        "failed", "limited",
+    ]
+    count: int | None = Field(
+        default=None, ge=0, le=1000,
+    )
+    refreshed_at: int | None
+    reason: Literal[
+        "provider_unavailable",
+        "response_rejected",
+        "board_limit",
+        "cache_limit",
+    ] | None = None
+
+
 class WorkflowCreate(StrictContract):
     workflow_type: Literal[
         "company_summary",
         "match_listing",
+        "refresh_source",
     ]
     target_id: UUID = Field(strict=False)
     request_key: UUID = Field(strict=False)

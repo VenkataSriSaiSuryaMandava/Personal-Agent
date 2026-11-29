@@ -596,7 +596,7 @@ export default function Conversation({
         {turns.length === 0 && !pending && !historyBusy && <div className="ac-welcome">
           <span className="ac-hero-icon"><Sparkles size={30}/></span>
           <span className="ac-eyebrow">YOUR INTELLIGENCE WORKSPACE</span>
-          <h1>What can I help you with?</h1>
+          <h1>Big ideas.<br/><span className="aegis-editorial-gradient">Beautifully simple.</span></h1>
           <p>Explore ideas, understand concepts, solve problems and write better code.</p>
           <div className="ac-suggestions">{SUGGESTIONS.map(([title, prompt]) => <button key={title} type="button" disabled={busy || historyBusy} onClick={() => update(prompt)}>
             <strong>{title}</strong><span>{prompt}</span>
@@ -614,7 +614,7 @@ export default function Conversation({
         </article>)}
         {pending && <article className="ac-turn"><div className="ac-user"><span>You</span><p>{pending}</p></div><div className="ac-loading" role="status"><LoaderCircle size={18}/> Generating response…</div></article>}
       </div>
-      <form className="ac-composer" onSubmit={event => { event.preventDefault(); void send(); }}>
+      <form className="ac-composer" data-processing={Boolean(pending && busy && !guest)} onSubmit={event => { event.preventDefault(); void send(); }}>
         <textarea aria-label="Message Aegis" placeholder={guest ? "AI is unavailable in this deployment" : "Ask Aegis anything non-private…"} value={draft} maxLength={4000} rows={3} disabled={guest || busy || historyBusy} onChange={event => update(event.target.value)} onKeyDown={event => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send(); }
         }}/>

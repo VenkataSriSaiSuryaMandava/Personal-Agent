@@ -1,0 +1,69 @@
+
+.job-sources-panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.job-sources-heading,
+.job-source-row,
+.job-source-filters,
+.job-source-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.job-sources-heading,
+.job-source-row {
+  justify-content: space-between;
+}
+
+.job-source-row {
+  padding: 14px 0;
+  border-bottom: 1px solid currentColor;
+  border-bottom-color: color-mix(
+    in srgb, currentColor 12%, transparent
+  );
+}
+
+.job-source-row > div:first-child {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.job-source-row p {
+  margin: 4px 0;
+}
+
+.job-sources-list {
+  display: grid;
+  gap: 4px;
+}
+
+.job-source-filters input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.job-source-filters input,
+.job-source-filters select {
+  padding: 10px 12px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  color: inherit;
+  background: transparent;
+}
+
+.job-source-actions {
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .job-source-actions {
+    flex-shrink: 1;
+    width: 100%;
+  }
+}

@@ -391,3 +391,38 @@
     font-size: 16px;
   }
 }
+
+/* Original resume access, independent of extracted-text editing. */
+.career-resume-library .career-document[data-active="true"] {
+  grid-column: 1 / -1;
+}
+.career-original-preview {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--career-border, var(--border));
+  border-radius: 10px;
+}
+.career-original-preview .fw-actions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.career-original-preview a {
+  display: inline-flex;
+  justify-self: start;
+  padding: 9px 14px;
+  text-decoration: none;
+  background: var(--primary);
+  color: var(--aegis-sage-ink);
+  border-radius: 8px;
+}
+.career-original-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--career-border, var(--border));
+  border-radius: 8px;
+}

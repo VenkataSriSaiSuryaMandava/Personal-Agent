@@ -2,7 +2,8 @@ import { workspaceFetch } from "./session-client";
 
 export type WorkflowType =
   | "company_summary"
-  | "match_listing";
+  | "match_listing"
+  | "refresh_source";
 
 export type WorkflowStatus =
   | "queued"
@@ -177,17 +178,28 @@ export function cancelWorkflow(run: WorkflowRun) {
 export async function listWorkflowTargets(
   type: WorkflowType,
 ): Promise<WorkflowTarget[]> {
-  if (type === "company_summary") {
+  if (type === "company_summary" || type === "refresh_source") {
     const result = await request<{
+      available_providers: string[];
+      marketplace_access: boolean;
       sources: {
         id: string;
         company: string;
+        provider: string;
         enabled: boolean | number;
       }[];
     }>("/api/agent/career/sources");
 
     return result.sources
-      .filter(row => Boolean(row.enabled))
+      .filter(row =>
+        Boolean(row.enabled) &&
+        (
+          type === "refresh_source"
+            ? result.marketplace_access &&
+              result.available_providers.includes(row.provider)
+            : !["jobicy", "remoteok", "wwr"].includes(row.provider)
+        ),
+      )
       .map(row => ({
         id: validId(row.id),
         label: row.company,

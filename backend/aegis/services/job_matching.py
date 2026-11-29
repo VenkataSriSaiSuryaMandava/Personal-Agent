@@ -302,7 +302,19 @@ def match_job(
 
     result = summarize(dimensions)
 
-    return result.model_copy(update={
+    updates = {
         "qualifications": evidence,
         "review_items": review_items(job.description),
-    })
+    }
+
+    # Metadata alone cannot establish qualification
+    # compatibility, even with sufficient preference evidence.
+    if not job.description.strip():
+        updates["score"] = None
+        updates["limitations"] = [
+            *result.limitations,
+            "Job description unavailable. Overall compatibility "
+            "cannot be established from metadata alone.",
+        ]
+
+    return result.model_copy(update=updates)

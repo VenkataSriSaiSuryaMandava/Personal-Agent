@@ -10,7 +10,7 @@ from aegis.storage.database import (
 from aegis.storage.settings import ApplicationSettings
 
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 
 def initialize_database(
@@ -754,3 +754,413 @@ def initialize_database(
             """)
 
             connection.execute("PRAGMA user_version = 9")
+
+            version = 9
+
+        if version == 9:
+
+            # Preserve discovery records and ownership constraints.
+            connection.execute("""
+                CREATE TABLE job_sources_v10 (
+                    id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    provider TEXT NOT NULL CHECK (
+                        provider IN (
+                            'greenhouse', 'lever', 'ashby',
+                            'smartrecruiters', 'workable', 'recruitee',
+                            'remoteok', 'jobicy', 'wwr', 'manual'
+                        )
+                    ),
+                    board TEXT NOT NULL CHECK (
+                        length(board) BETWEEN 1 AND 100
+                    ),
+                    company TEXT NOT NULL CHECK (
+                        length(company) BETWEEN 1 AND 160
+                    ),
+                    enabled INTEGER NOT NULL DEFAULT 1
+                        CHECK (enabled IN (0, 1)),
+                    revision INTEGER NOT NULL DEFAULT 1
+                        CHECK (
+                            revision BETWEEN 1
+                            AND 9007199254740991
+                        ),
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    last_attempt_at INTEGER,
+                    last_success_at INTEGER,
+                    last_result TEXT NOT NULL DEFAULT 'never'
+                        CHECK (
+                            last_result IN (
+                                'never', 'success',
+                                'failed', 'limited'
+                            )
+                        ),
+                    FOREIGN KEY (user_id)
+                        REFERENCES users(id)
+                        ON DELETE CASCADE,
+                    UNIQUE(user_id, provider, board),
+                    UNIQUE(user_id, id)
+                )
+            """)
+
+            connection.execute("""
+                CREATE TABLE job_listings_v10 (
+                    employer_name TEXT NOT NULL DEFAULT ''
+                        CHECK (length(employer_name) <= 160),
+                    id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    source_id TEXT NOT NULL,
+                    external_id TEXT NOT NULL CHECK (
+                        length(external_id) BETWEEN 1 AND 200
+                    ),
+                    title TEXT NOT NULL CHECK (
+                        length(title) BETWEEN 1 AND 160
+                    ),
+                    location TEXT NOT NULL DEFAULT ''
+                        CHECK (length(location) <= 500),
+                    department TEXT NOT NULL DEFAULT ''
+                        CHECK (length(department) <= 300),
+                    description TEXT NOT NULL DEFAULT ''
+                        CHECK (length(description) <= 30000),
+                    employment_type TEXT NOT NULL DEFAULT ''
+                        CHECK (length(employment_type) <= 100),
+                    work_mode TEXT NOT NULL DEFAULT 'unknown'
+                        CHECK (
+                            work_mode IN (
+                                'unknown', 'remote',
+                                'hybrid', 'onsite'
+                            )
+                        ),
+                    posting_url TEXT NOT NULL CHECK (
+                        length(posting_url) BETWEEN 1 AND 2000
+                    ),
+                    apply_url TEXT NOT NULL DEFAULT ''
+                        CHECK (length(apply_url) <= 2000),
+                    published_at INTEGER,
+                    first_seen_at INTEGER NOT NULL,
+                    last_seen_at INTEGER NOT NULL,
+                    is_open INTEGER NOT NULL DEFAULT 1
+                        CHECK (is_open IN (0, 1)),
+                    FOREIGN KEY (user_id, source_id)
+                        REFERENCES job_sources_v10(user_id, id)
+                        ON DELETE CASCADE,
+                    UNIQUE(user_id, source_id, external_id)
+                )
+            """)
+
+            connection.execute("""
+                CREATE TABLE job_application_links_v10 (
+                    user_id INTEGER NOT NULL,
+                    application_id TEXT NOT NULL,
+                    provider TEXT NOT NULL CHECK (
+                        provider IN (
+                            'greenhouse', 'lever', 'ashby',
+                            'smartrecruiters', 'workable', 'recruitee',
+                            'remoteok', 'jobicy', 'wwr', 'manual'
+                        )
+                    ),
+                    board TEXT NOT NULL,
+                    external_id TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    posting_url TEXT NOT NULL DEFAULT ''
+                        CHECK (length(posting_url) <= 2000),
+                    FOREIGN KEY (user_id)
+                        REFERENCES users(id)
+                        ON DELETE CASCADE,
+                    FOREIGN KEY (application_id)
+                        REFERENCES workspace_records(id)
+                        ON DELETE CASCADE,
+                    UNIQUE(
+                        user_id, provider,
+                        board, external_id
+                    )
+                )
+            """)
+
+            connection.execute("""
+                INSERT INTO job_sources_v10 (id, user_id, provider, board, company, enabled, revision, created_at, updated_at, last_attempt_at, last_success_at, last_result)
+                SELECT id, user_id, provider, board, company, enabled, revision, created_at, updated_at, last_attempt_at, last_success_at, last_result FROM job_sources
+            """)
+
+            old_count = connection.execute(
+                "SELECT COUNT(*) FROM job_sources"
+            ).fetchone()[0]
+
+            new_count = connection.execute(
+                "SELECT COUNT(*) FROM job_sources_v10"
+            ).fetchone()[0]
+
+            if old_count != new_count:
+                raise RuntimeError("Discovery migration mismatch")
+
+            mismatch = connection.execute(
+                "SELECT id, user_id, provider, board, company, enabled, revision, created_at, updated_at, last_attempt_at, last_success_at, last_result FROM job_sources "
+                "EXCEPT SELECT id, user_id, provider, board, company, enabled, revision, created_at, updated_at, last_attempt_at, last_success_at, last_result FROM job_sources_v10"
+            ).fetchone()
+
+            if mismatch is not None:
+                raise RuntimeError("Discovery records changed")
+
+            connection.execute("""
+                INSERT INTO job_listings_v10 (id, user_id, source_id, external_id, title, location, department, description, employment_type, work_mode, posting_url, apply_url, published_at, first_seen_at, last_seen_at, is_open)
+                SELECT id, user_id, source_id, external_id, title, location, department, description, employment_type, work_mode, posting_url, apply_url, published_at, first_seen_at, last_seen_at, is_open FROM job_listings
+            """)
+
+            old_count = connection.execute(
+                "SELECT COUNT(*) FROM job_listings"
+            ).fetchone()[0]
+
+            new_count = connection.execute(
+                "SELECT COUNT(*) FROM job_listings_v10"
+            ).fetchone()[0]
+
+            if old_count != new_count:
+                raise RuntimeError("Discovery migration mismatch")
+
+            mismatch = connection.execute(
+                "SELECT id, user_id, source_id, external_id, title, location, department, description, employment_type, work_mode, posting_url, apply_url, published_at, first_seen_at, last_seen_at, is_open FROM job_listings "
+                "EXCEPT SELECT id, user_id, source_id, external_id, title, location, department, description, employment_type, work_mode, posting_url, apply_url, published_at, first_seen_at, last_seen_at, is_open FROM job_listings_v10"
+            ).fetchone()
+
+            if mismatch is not None:
+                raise RuntimeError("Discovery records changed")
+
+            connection.execute("""
+                INSERT INTO job_application_links_v10 (user_id, application_id, provider, board, external_id, created_at)
+                SELECT user_id, application_id, provider, board, external_id, created_at FROM job_application_links
+            """)
+
+            old_count = connection.execute(
+                "SELECT COUNT(*) FROM job_application_links"
+            ).fetchone()[0]
+
+            new_count = connection.execute(
+                "SELECT COUNT(*) FROM job_application_links_v10"
+            ).fetchone()[0]
+
+            if old_count != new_count:
+                raise RuntimeError("Discovery migration mismatch")
+
+            mismatch = connection.execute(
+                "SELECT user_id, application_id, provider, board, external_id, created_at FROM job_application_links "
+                "EXCEPT SELECT user_id, application_id, provider, board, external_id, created_at FROM job_application_links_v10"
+            ).fetchone()
+
+            if mismatch is not None:
+                raise RuntimeError("Discovery records changed")
+
+            connection.execute("DROP TABLE job_listings")
+            connection.execute("DROP TABLE job_application_links")
+            connection.execute("DROP TABLE job_sources")
+
+            connection.execute(
+                "ALTER TABLE job_sources_v10 RENAME TO job_sources"
+            )
+
+            connection.execute(
+                "ALTER TABLE job_listings_v10 RENAME TO job_listings"
+            )
+
+            connection.execute(
+                "ALTER TABLE job_application_links_v10 RENAME TO job_application_links"
+            )
+
+            connection.execute("""
+                CREATE INDEX idx_job_sources_owner
+                ON job_sources(user_id, enabled)
+            """)
+
+            connection.execute("""
+                CREATE INDEX idx_job_listings_owner_seen
+                ON job_listings(
+                    user_id, is_open, last_seen_at DESC
+                )
+            """)
+
+            connection.execute("""
+                CREATE TRIGGER job_application_owner_check
+                BEFORE INSERT ON job_application_links
+                BEGIN
+                    SELECT RAISE(
+                        ABORT, 'Invalid job application'
+                    )
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM workspace_records
+                        WHERE id = NEW.application_id
+                        AND user_id = NEW.user_id
+                        AND workspace = 'jobs'
+                    );
+                END
+            """)
+
+            connection.execute("""
+                CREATE TRIGGER job_application_update_check
+                BEFORE UPDATE ON job_application_links
+                BEGIN
+                    SELECT RAISE(
+                        ABORT, 'Invalid job application'
+                    )
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM workspace_records
+                        WHERE id = NEW.application_id
+                        AND user_id = NEW.user_id
+                        AND workspace = 'jobs'
+                    );
+                END
+            """)
+
+            connection.execute("""
+                CREATE INDEX idx_job_application_links_application
+                ON job_application_links(user_id, application_id)
+            """)
+
+            connection.execute("""
+                CREATE INDEX idx_job_listings_owner_url
+                ON job_listings(user_id, posting_url)
+            """)
+
+            if connection.execute(
+                "PRAGMA foreign_key_check"
+            ).fetchone() is not None:
+                raise RuntimeError("Discovery foreign key failure")
+
+            connection.execute("""
+                CREATE TABLE discovery_provider_throttle (
+                    provider TEXT PRIMARY KEY
+                        CHECK (provider IN ('jobicy', 'remoteok', 'wwr')),
+                    last_attempt_at INTEGER NOT NULL
+                        CHECK (last_attempt_at >= 0)
+                )
+            """)
+
+            connection.execute("""
+                CREATE TABLE job_import_references (
+                    user_id INTEGER NOT NULL,
+                    provider TEXT NOT NULL CHECK (
+                        provider IN (
+                            'greenhouse', 'lever', 'ashby',
+                            'smartrecruiters', 'jobicy',
+                            'remoteok', 'wwr', 'manual'
+                        )
+                    ),
+                    board TEXT NOT NULL CHECK (
+                        length(board) BETWEEN 1 AND 100
+                    ),
+                    external_id TEXT NOT NULL CHECK (
+                        length(external_id) BETWEEN 1 AND 200
+                    ),
+                    original_url TEXT NOT NULL CHECK (
+                        length(original_url) BETWEEN 1 AND 2000
+                    ),
+                    created_at INTEGER NOT NULL
+                        CHECK (created_at >= 0),
+                    FOREIGN KEY (user_id)
+                        REFERENCES users(id)
+                        ON DELETE CASCADE,
+                    PRIMARY KEY (
+                        user_id, provider, board,
+                        external_id, original_url
+                    )
+                )
+            """)
+
+            connection.execute("""
+                CREATE INDEX idx_job_import_references_url
+                ON job_import_references(
+                    user_id, original_url
+                )
+            """)
+
+            connection.execute("""
+                CREATE TABLE application_documents (
+                    id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    application_id TEXT NOT NULL,
+                    kind TEXT NOT NULL CHECK (
+                        kind IN (
+                            'tailored_resume',
+                            'cover_letter',
+                            'application_package'
+                        )
+                    ),
+                    version INTEGER NOT NULL
+                        CHECK (version BETWEEN 1 AND 20),
+                    title TEXT NOT NULL CHECK (
+                        length(title) BETWEEN 1 AND 160
+                    ),
+                    content TEXT NOT NULL CHECK (
+                        length(content) BETWEEN 1 AND 100000
+                    ),
+                    size_bytes INTEGER NOT NULL CHECK (
+                        size_bytes BETWEEN 1 AND 400000
+                        AND size_bytes =
+                            length(CAST(content AS BLOB))
+                    ),
+                    sha256 TEXT NOT NULL
+                        CHECK (length(sha256) = 64),
+                    source_resume_id TEXT NOT NULL,
+                    source_resume_revision INTEGER NOT NULL
+                        CHECK (source_resume_revision >= 1),
+                    source_resume_sha256 TEXT NOT NULL
+                        CHECK (length(source_resume_sha256) = 64),
+                    profile_revision INTEGER NOT NULL
+                        CHECK (profile_revision >= 0),
+                    application_revision INTEGER NOT NULL
+                        CHECK (application_revision >= 1),
+                    generation_version TEXT NOT NULL CHECK (
+                        length(generation_version)
+                            BETWEEN 1 AND 80
+                    ),
+                    created_at INTEGER NOT NULL
+                        CHECK (created_at >= 0),
+                    FOREIGN KEY (user_id)
+                        REFERENCES users(id)
+                        ON DELETE CASCADE,
+                    FOREIGN KEY (application_id)
+                        REFERENCES workspace_records(id)
+                        ON DELETE CASCADE,
+                    UNIQUE (
+                        user_id, application_id, kind, version
+                    )
+                )
+            """)
+
+            connection.execute("""
+                CREATE TRIGGER application_documents_owner_check
+                BEFORE INSERT ON application_documents
+                BEGIN
+                    SELECT RAISE(
+                        ABORT, 'Invalid application document'
+                    )
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM workspace_records
+                        WHERE id = NEW.application_id
+                        AND user_id = NEW.user_id
+                        AND workspace = 'jobs'
+                        AND revision = NEW.application_revision
+                    );
+
+                    SELECT RAISE(
+                        ABORT, 'Invalid source resume'
+                    )
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM resume_versions
+                        WHERE id = NEW.source_resume_id
+                        AND user_id = NEW.user_id
+                        AND revision = NEW.source_resume_revision
+                        AND sha256 = NEW.source_resume_sha256
+                    );
+                END
+            """)
+
+            connection.execute("""
+                CREATE TRIGGER application_documents_immutable
+                BEFORE UPDATE ON application_documents
+                BEGIN
+                    SELECT RAISE(
+                        ABORT, 'Document version is immutable'
+                    );
+                END
+            """)
+
+            connection.execute("PRAGMA user_version = 10")

@@ -1,6 +1,7 @@
 """Owner-scoped persistence for registered agent workflows."""
 
 import json
+import os
 import time
 from uuid import UUID, uuid4
 
@@ -13,11 +14,13 @@ from aegis.schemas.workflows import (
 from aegis.security.request_storage import public_runtime
 from aegis.services.agents.registry import resolve_capability
 from aegis.storage.database import connect
+from aegis.storage.provider_throttle import PROVIDER_INTERVALS
 
 
 WORKFLOW_CAPABILITIES = {
     "company_summary": "career.company_summary",
     "match_listing": "career.match_listing",
+    "refresh_source": "career.refresh_source",
 }
 
 TERMINAL_STATES = frozenset({
@@ -105,7 +108,10 @@ def create_workflow(user_id, request, path):
         WORKFLOW_CAPABILITIES[request.workflow_type]
     )
 
-    guest = public_runtime()
+    guest = (
+        public_runtime()
+        or os.getenv("AEGIS_PUBLIC_DEMO") == "1"
+    )
 
     if guest and not capability.guest_allowed:
         raise ValueError("Capability unavailable")
@@ -115,16 +121,10 @@ def create_workflow(user_id, request, path):
 
     input_field = (
         "source_id"
-        if request.workflow_type == "company_summary"
+        if request.workflow_type in {
+            "company_summary", "refresh_source",
+        }
         else "listing_id"
-    )
-
-    validated = capability.input_model.model_validate_json(
-        encode_payload({input_field: target})
-    )
-
-    payload = encode_payload(
-        validated.model_dump(mode="json")
     )
 
     now = int(time.time())
@@ -150,13 +150,25 @@ def create_workflow(user_id, request, path):
 
             return dict(existing)
 
-        if request.workflow_type == "company_summary":
+        if request.workflow_type in {
+            "company_summary", "refresh_source",
+        }:
             target_row = connection.execute("""
-                SELECT id FROM job_sources
+                SELECT id, provider, revision FROM job_sources
                 WHERE user_id = ?
                     AND id = ?
                     AND enabled = 1
             """, (user_id, target)).fetchone()
+
+            if (
+                target_row is not None
+                and request.workflow_type == "company_summary"
+                and (
+                    target_row["provider"] == "manual"
+                    or target_row["provider"] in PROVIDER_INTERVALS
+                )
+            ):
+                raise WorkflowNotFound()
 
         else:
             target_row = connection.execute("""
@@ -166,6 +178,29 @@ def create_workflow(user_id, request, path):
 
         if target_row is None:
             raise WorkflowNotFound()
+
+        if request.workflow_type == "refresh_source":
+            from aegis.services.job_provider_registry import (
+                resolve_provider,
+            )
+
+            try:
+                resolve_provider(target_row["provider"])
+            except ValueError:
+                raise WorkflowNotFound() from None
+
+        parameters = {input_field: target}
+
+        if request.workflow_type == "refresh_source":
+            parameters["expected_revision"] = target_row["revision"]
+
+        validated = capability.input_model.model_validate_json(
+            encode_payload(parameters)
+        )
+
+        payload = encode_payload(
+            validated.model_dump(mode="json")
+        )
 
         active = connection.execute("""
             SELECT COUNT(*)

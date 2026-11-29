@@ -84,7 +84,7 @@ def test_schema_integrity(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 9
+        ).fetchone()[0] == 10
 
         assert connection.execute(
             "PRAGMA integrity_check"
@@ -393,6 +393,15 @@ def test_v8_migration_preserves_all_records(workflow_database):
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE application_documents")
+        connection.execute("DROP TABLE job_import_references")
+        connection.execute("DROP TABLE discovery_provider_throttle")
+        connection.execute(
+            "DROP INDEX idx_job_listings_owner_url"
+        )
+        connection.execute(
+            "ALTER TABLE job_listings DROP COLUMN employer_name"
+        )
         connection.execute("PRAGMA user_version = 8")
 
         tables = [
@@ -421,7 +430,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 9
+        ).fetchone()[0] == 10
 
         for table, records in before.items():
             assert [
@@ -435,6 +444,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
             "workflow_runs",
             "workflow_steps",
             "workflow_events",
+            "discovery_provider_throttle",
         ):
             assert connection.execute(
                 'SELECT COUNT(*) FROM "' + table + '"'
@@ -485,3 +495,276 @@ def test_v9_migration_collision_rolls_back(workflow_database):
         assert connection.execute(
             "PRAGMA integrity_check"
         ).fetchone()[0] == "ok"
+
+
+def test_discovery_workflow_contract(workflow_database):
+    path, source_id = workflow_database
+
+    capability = resolve_capability(
+        "career.refresh_source"
+    )
+
+    assert capability.agent == "discovery"
+    assert not capability.guest_allowed
+    assert not capability.retry_safe
+
+    request = WorkflowCreate(
+        workflow_type="refresh_source",
+        target_id=source_id,
+        request_key=str(uuid4()),
+    )
+
+    run = storage.create_workflow(
+        1, request, path,
+    )
+
+    repeated = storage.create_workflow(
+        1, request, path,
+    )
+
+    assert run["id"] == repeated["id"]
+
+    detail = storage.get_workflow(
+        1, run["id"], path,
+    )
+
+    assert detail["steps"][0]["capability"] == (
+        "career.refresh_source"
+    )
+
+
+@pytest.mark.parametrize(
+    "variable,value",
+    [
+        ("AEGIS_PUBLIC_DEMO", "1"),
+        ("AEGIS_EMERGENCY_STOP", "1"),
+    ],
+)
+def test_discovery_workflow_permissions(
+    workflow_database, monkeypatch, variable, value,
+):
+    from aegis.services.agents.permissions import (
+        authorize_workflow_capability,
+    )
+
+    monkeypatch.setenv(variable, value)
+
+    with pytest.raises(CapabilityDenied):
+        authorize_workflow_capability(
+            "career.refresh_source",
+            emergency_stop=False,
+            scoped_grant=True,
+        )
+
+
+def test_discovery_local_authorization_remains_denied():
+    with pytest.raises(CapabilityDenied):
+        authorize_local_capability(
+            "career.refresh_source",
+            emergency_stop=False,
+            scoped_grant=True,
+        )
+
+
+def test_discovery_interrupted_execution_not_replayed(
+    workflow_database,
+):
+    path, source_id = workflow_database
+
+    run = storage.create_workflow(
+        1,
+        WorkflowCreate(
+            workflow_type="refresh_source",
+            target_id=source_id,
+            request_key=str(uuid4()),
+        ),
+        path,
+    )
+
+    claim = storage.claim_workflow(
+        1, run["id"], path,
+    )
+
+    with connect(path) as connection:
+        connection.execute("""
+            UPDATE workflow_steps
+            SET lease_expires_at = 0
+            WHERE id = ?
+        """, (claim["id"],))
+
+    assert storage.claim_workflow(
+        1, run["id"], path,
+    ) is None
+
+    detail = storage.get_workflow(
+        1, run["id"], path,
+    )
+
+    assert detail["status"] == "uncertain"
+    assert detail["steps"][0]["attempt_count"] == 1
+
+
+def test_discovery_workflow_real_refresh_service(
+    workflow_database, monkeypatch,
+):
+    from aegis.api.workflows import discovery_handler
+    from aegis.schemas.discovery import JobListing
+    from aegis.services import job_refresh
+    from aegis.storage import discovery
+
+    path, source_id = workflow_database
+
+    calls = []
+
+    def synthetic_fetch(source):
+        calls.append(source.board)
+
+        return [
+            JobListing(
+                external_id="123",
+                title="Synthetic Engineer",
+                posting_url=(
+                    "https://boards.greenhouse.io/"
+                    "example/jobs/123"
+                ),
+                description="Synthetic Python role",
+            ),
+        ]
+
+    monkeypatch.setattr(
+        job_refresh, "fetch_jobs", synthetic_fetch,
+    )
+
+    run = storage.create_workflow(
+        1,
+        WorkflowCreate(
+            workflow_type="refresh_source",
+            target_id=source_id,
+            request_key=str(uuid4()),
+        ),
+        path,
+    )
+
+    handlers = {
+        "career.refresh_source":
+            lambda user, params, database:
+                discovery_handler(
+                    user, params, database,
+                    check_session=lambda: None,
+                ),
+    }
+
+    result = execute_workflow(
+        1, run["id"], path,
+        reauthorize=lambda: None,
+        handlers=handlers,
+    )
+
+    assert result["status"] == "completed"
+
+    output = result["steps"][0]["output"]
+
+    assert output["result"] == "success"
+    assert output["count"] == 1
+    assert calls == ["example"]
+
+    jobs = discovery.list_jobs(1, path)["jobs"]
+
+    assert len(jobs) == 1
+
+    repeated = execute_workflow(
+        1, run["id"], path,
+        reauthorize=lambda: None,
+        handlers=handlers,
+    )
+
+    assert repeated["status"] == "completed"
+    assert calls == ["example"]
+
+
+def test_discovery_rejects_changed_source(
+    workflow_database, monkeypatch,
+):
+    from aegis.api.workflows import discovery_handler
+    from aegis.services import job_refresh
+
+    path, source_id = workflow_database
+
+    run = storage.create_workflow(
+        1,
+        WorkflowCreate(
+            workflow_type="refresh_source",
+            target_id=source_id,
+            request_key=str(uuid4()),
+        ),
+        path,
+    )
+
+    with connect(path) as connection:
+        connection.execute("""
+            UPDATE job_sources
+            SET revision = revision + 1
+            WHERE id = ?
+        """, (source_id,))
+
+    calls = []
+
+    def forbidden_fetch(source):
+        calls.append(source)
+        raise AssertionError("Unexpected network retrieval")
+
+    monkeypatch.setattr(
+        job_refresh, "fetch_jobs", forbidden_fetch,
+    )
+
+    result = execute_workflow(
+        1, run["id"], path,
+        reauthorize=lambda: None,
+        handlers={
+            "career.refresh_source":
+                lambda owner, params, database:
+                    discovery_handler(
+                        owner, params, database,
+                        check_session=lambda: None,
+                    ),
+        },
+    )
+
+    assert result["status"] == "failed"
+    assert not calls
+
+    assert result["steps"][0]["error_code"] == (
+        "target_unavailable"
+    )
+
+
+def test_discovery_missing_grant_denied():
+    from aegis.services.agents.permissions import (
+        authorize_workflow_capability,
+    )
+
+    with pytest.raises(CapabilityDenied):
+        authorize_workflow_capability(
+            "career.refresh_source",
+            emergency_stop=False,
+            scoped_grant=False,
+        )
+
+
+def test_discovery_guest_creation_denied(
+    workflow_database, monkeypatch,
+):
+    path, source_id = workflow_database
+
+    monkeypatch.setenv("AEGIS_PUBLIC_DEMO", "1")
+
+    with pytest.raises(ValueError):
+        storage.create_workflow(
+            1,
+            WorkflowCreate(
+                workflow_type="refresh_source",
+                target_id=source_id,
+                request_key=str(uuid4()),
+            ),
+            path,
+        )

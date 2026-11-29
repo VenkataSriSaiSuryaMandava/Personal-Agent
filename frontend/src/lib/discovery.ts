@@ -4,7 +4,8 @@ import type { JobIntelligenceResult } from "./matching";
 export type Freshness = "all" | "fresh" | "stale";
 
 export type Provider =
-  "greenhouse" | "lever" | "ashby";
+  "greenhouse" | "lever" | "ashby" | "smartrecruiters" |
+  "jobicy" | "remoteok" | "wwr";
 
 export type JobSourceInput = {
   provider: Provider;
@@ -26,13 +27,16 @@ export type JobSource = Omit<
   last_result: "never" | "success" | "failed" | "limited";
 };
 
+export type ListingProvider = Provider | "manual";
+
 export type JobListing = {
   id: string;
   source_id: string;
   external_id: string;
   title: string;
   company: string;
-  provider: Provider;
+  source_company?: string;
+  provider: ListingProvider;
   board: string;
   location: string;
   department: string;
@@ -47,11 +51,32 @@ export type JobListing = {
   last_result: JobSource["last_result"];
   application_id: string | null;
   stale: boolean;
+  matching_source_count?: number;
+  association_conflict?: boolean;
+};
+
+export type JobProvenance = {
+  listing_id?: string;
+  provider: ListingProvider;
+  board: string;
+  external_id: string;
+  posting_url: string;
+  saved: boolean;
+  saved_posting_url?: string;
+  last_seen_at: number | null;
 };
 
 export type JobDetail = JobListing & {
+  edit_token?: string;
+  imported_references_truncated?: boolean;
+  imported_references?: {
+    original_url: string;
+    created_at: number;
+  }[];
   description: string;
   is_open: number;
+  related_sources?: JobProvenance[];
+  related_sources_truncated?: boolean;
 };
 
 export type JobPage = {
@@ -96,7 +121,8 @@ function revision(source: JobSource) {
   return source.revision;
 }
 
-type Endpoint = "sources" | "source" | "jobs" | "job" | "match";
+type Endpoint =
+  "sources" | "source" | "jobs" | "job" | "match" | "import" | "import/manage";
 
 function endpointPath(endpoint: Endpoint) {
   switch (endpoint) {
@@ -110,6 +136,10 @@ function endpointPath(endpoint: Endpoint) {
       return "/api/agent/career/job";
     case "match":
       return "/api/agent/career/match";
+    case "import":
+      return "/api/agent/career/import";
+    case "import/manage":
+      return "/api/agent/career/import/manage";
   }
 }
 
@@ -146,7 +176,10 @@ async function request<T>(
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(
-      endpoint === "source" ? 40000 : 15000,
+      endpoint === "source" ||
+        endpoint === "import" ||
+        endpoint === "import/manage"
+        ? 40000 : 15000,
     ),
   });
 
@@ -185,11 +218,29 @@ export function getJobIntelligence(id: string) {
   );
 }
 
-export async function listSources() {
-  const data = await request<{
-    sources: JobSource[];
-  }>("sources");
+export type SourceCatalogEntry = {
+  name: string;
+  category: string;
+  website: string;
+  access: string;
+  provider: string;
+  board: string;
+  limitation: string;
+};
 
+export type SourceDirectory = {
+  sources: JobSource[];
+  catalog: SourceCatalogEntry[];
+  available_providers: Provider[];
+  marketplace_access: boolean;
+};
+
+export function getSourceDirectory() {
+  return request<SourceDirectory>("sources");
+}
+
+export async function listSources() {
+  const data = await getSourceDirectory();
   return data.sources;
 }
 
@@ -237,7 +288,7 @@ export function refreshSource(
 
 export function listJobs(
   search = "",
-  provider: Provider | "" = "",
+  provider: ListingProvider | "" = "",
   offset = 0,
   location = "",
   freshness: Freshness = "all",
@@ -298,14 +349,21 @@ const LINK_HOSTS: Record<Provider, string[]> = {
     "jobs.eu.lever.co",
   ],
   ashby: ["jobs.ashbyhq.com"],
+  smartrecruiters: ["jobs.smartrecruiters.com"],
+  jobicy: ["jobicy.com"],
+  remoteok: ["remoteok.com"],
+  wwr: ["weworkremotely.com"],
 };
 
 export function safeJobLink(
   value: string,
-  provider: Provider,
+  provider: ListingProvider,
   board?: string,
   externalId?: string,
 ): string | null {
+  // Manual references are not trusted provider links.
+  if (provider === "manual") return null;
+
   if (
     typeof value !== "string" ||
     !value ||
@@ -339,6 +397,56 @@ export function safeJobLink(
       return value;
     }
 
+    if (
+      provider === "jobicy" ||
+      provider === "remoteok" ||
+      provider === "wwr"
+    ) {
+      if (
+        !LINK_HOSTS[provider].includes(url.hostname) ||
+        url.hash ||
+        !value.toLowerCase().startsWith(
+          "https://" + url.hostname + "/",
+        )
+      ) {
+        return null;
+      }
+
+      if (provider === "jobicy") {
+        if (!/^\/jobs\/[A-Za-z0-9-]{1,300}\/?$/.test(url.pathname)) {
+          return null;
+        }
+
+        return "https://jobicy.com" + url.pathname;
+      }
+
+      if (
+        url.search ||
+        !/^\/remote-jobs\/[A-Za-z0-9-]{1,500}\/?$/.test(url.pathname)
+      ) {
+        return null;
+      }
+
+      return url.href;
+    }
+
+    if (
+      provider === "greenhouse" &&
+      board === "databricks" &&
+      url.hostname === "databricks.com" &&
+      typeof externalId === "string" &&
+      /^[0-9]{1,20}$/.test(externalId) &&
+      url.pathname === "/company/careers/open-positions/job" &&
+      url.search === "?gh_jid=" + externalId &&
+      !url.hash &&
+      value === (
+        "https://databricks.com/company/careers/open-positions/job" +
+        "?gh_jid=" + externalId
+      )
+    ) {
+      return value;
+    }
+
     if (LINK_HOSTS[provider]?.includes(url.hostname)) {
       return url.href;
     }
@@ -362,4 +470,74 @@ export function safeJobLink(
   } catch {
     return null;
   }
+}
+
+
+export type ManualJobInput = {
+  original_url: string;
+  title: string;
+  company: string;
+  description: string;
+  location?: string;
+  employment_type?: string;
+  work_mode?: JobListing["work_mode"];
+};
+
+export type JobImportResult = {
+  result:
+    "existing" |
+    "retrieval_required" |
+    "configuration_required" |
+    "manual_required" |
+    "imported";
+  original_url: string;
+  provider?: Provider | null;
+  board?: string | null;
+  external_id?: string | null;
+  reason?: string;
+  refresh_result?: RefreshResult["result"] | null;
+  created?: boolean;
+  job: JobDetail | null;
+};
+
+export function importJob(
+  originalUrl: string,
+  action: "resolve" | "retrieve" | "manual",
+  manual?: ManualJobInput,
+) {
+  return request<JobImportResult>(
+    "import",
+    "POST",
+    {
+      action,
+      original_url: originalUrl,
+      ...(manual ? { manual } : {}),
+    },
+  );
+}
+
+export function manageManualJob(
+  job: JobDetail,
+  action: "update" | "delete",
+  manual?: ManualJobInput,
+) {
+  if (
+    job.provider !== "manual" ||
+    !job.edit_token ||
+    !/^[0-9a-f]{64}$/.test(job.edit_token)
+  ) {
+    throw new Error("Reload the manual job before editing.");
+  }
+
+  return request<{
+    updated?: boolean;
+    deleted?: boolean;
+    job?: JobDetail;
+    id?: string;
+  }>("import/manage", "POST", {
+    id: validId(job.id),
+    action,
+    expected_token: job.edit_token,
+    ...(manual ? { manual } : {}),
+  });
 }

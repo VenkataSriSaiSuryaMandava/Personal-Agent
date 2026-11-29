@@ -89,3 +89,54 @@ def test_summary_revoked_session(authenticated_environment):
     service.logout(token)
 
     assert client.get(BASE).status_code == 401
+
+
+
+def test_storage_allocation_total(authenticated_environment):
+    client, _, _, path, _ = authenticated_environment
+
+    response = client.get(BASE)
+    assert response.status_code == 200
+
+    storage = response.json()["storage"]
+
+    with connect(path) as connection:
+        pages = connection.execute(
+            "PRAGMA page_count"
+        ).fetchone()[0]
+
+        size = connection.execute(
+            "PRAGMA page_size"
+        ).fetchone()[0]
+
+        try:
+            connection.execute(
+                "SELECT name FROM dbstat LIMIT 1"
+            ).fetchall()
+        except __import__("sqlite3").OperationalError:
+            supported = False
+        else:
+            supported = True
+
+    assert storage["database_page_bytes"] == pages * size
+
+    breakdown = storage["allocation_breakdown"]
+
+    if not supported:
+        assert breakdown is None
+        return
+
+    assert breakdown is not None
+
+    assert sum(breakdown.values()) == (
+        storage["database_page_bytes"]
+    )
+
+    assert all(
+        type(value) is int and value >= 0
+        for value in breakdown.values()
+    )
+
+    assert "discovered_jobs" in breakdown
+    assert "documents" in breakdown
+    assert "workflows" in breakdown

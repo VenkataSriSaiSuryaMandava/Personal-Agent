@@ -40,3 +40,36 @@ def authorize_local_capability(
         raise CapabilityDenied("External execution unavailable")
 
     return capability
+
+
+def authorize_workflow_capability(
+    name: str,
+    *,
+    emergency_stop: bool,
+    scoped_grant: bool,
+):
+    # Preserve the existing local-only authorization
+    # boundary for all other capabilities.
+    if name != "career.refresh_source":
+        return authorize_local_capability(
+            name,
+            emergency_stop=emergency_stop,
+            scoped_grant=scoped_grant,
+        )
+
+    capability = resolve_capability(name)
+
+    if (
+        scoped_grant is not True
+        or emergency_stop is not False
+        or os.getenv("AEGIS_EMERGENCY_STOP", "0") != "0"
+        or public_runtime()
+        or os.getenv("AEGIS_PUBLIC_DEMO") == "1"
+        or capability.action is not Action.PUBLIC_RESEARCH
+        or capability.guest_allowed
+    ):
+        raise CapabilityDenied(
+            "Discovery workflow unavailable"
+        )
+
+    return capability

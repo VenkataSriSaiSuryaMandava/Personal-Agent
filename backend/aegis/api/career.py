@@ -40,6 +40,7 @@ from aegis.services.resume_parser import (
 )
 
 from aegis.storage import career as storage
+from aegis.storage import application_documents as documents
 
 router = APIRouter(
     prefix="/api/v1/career",
@@ -345,4 +346,153 @@ def download(
             "Content-Disposition":
                 f'attachment; filename="resume.{extension}"',
         },
+    )
+
+
+
+APPLICATION_DOCUMENT_SLOT = BoundedSemaphore(1)
+APPLICATION_DOCUMENT_LIMIT = 1024 * 1024
+
+
+class ApplicationDocumentInput(BaseModel):
+    model_config = ConfigDict(
+        strict=True, extra="forbid",
+    )
+
+    application_id: str = Field(
+        min_length=36, max_length=36,
+    )
+    kind: Literal[
+        "tailored_resume",
+        "cover_letter",
+        "application_package",
+    ]
+    title: str = Field(
+        min_length=1, max_length=160,
+    )
+    content: str = Field(
+        min_length=1, max_length=100000,
+    )
+    source_resume_id: str = Field(
+        min_length=36, max_length=36,
+    )
+    expected_resume_revision: int = Field(
+        ge=1, le=MAX_REVISION,
+    )
+    expected_profile_revision: int = Field(
+        ge=0, le=MAX_REVISION,
+    )
+    expected_application_revision: int = Field(
+        ge=1, le=MAX_REVISION,
+    )
+
+
+def application_document_query(request, *, detail=False):
+    params = list(request.query_params.multi_items())
+
+    expected = (
+        {"application_id", "id"}
+        if detail else {"application_id"}
+    )
+
+    if (
+        len(params) != len(expected)
+        or {key for key, _ in params} != expected
+    ):
+        deny(422, "Invalid document query")
+
+    values = {
+        key: valid_id(value)
+        for key, value in params
+    }
+
+    return values
+
+
+@router.get("/application-documents")
+def application_documents(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    query = application_document_query(request)
+
+    result = execute(
+        documents.document_context,
+        user_id,
+        query["application_id"],
+    )
+
+    reauthorize(request, user_id)
+
+    return respond(result)
+
+
+@router.get("/application-document")
+def application_document(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    query = application_document_query(
+        request, detail=True,
+    )
+
+    result = execute(
+        documents.get_document,
+        user_id,
+        query["application_id"],
+        query["id"],
+    )
+
+    reauthorize(request, user_id)
+
+    return respond(result)
+
+
+@router.post("/application-documents")
+async def save_application_document(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    no_query(request)
+
+    payload = await read_payload(
+        request,
+        ApplicationDocumentInput,
+        APPLICATION_DOCUMENT_LIMIT,
+    )
+
+    application_id = valid_id(payload.application_id)
+    valid_id(payload.source_resume_id)
+
+    def operation():
+        reauthorize(request, user_id)
+
+        if not APPLICATION_DOCUMENT_SLOT.acquire(
+            blocking=False
+        ):
+            deny(429, "Document storage busy")
+
+        try:
+            result = execute(
+                documents.create_document,
+                user_id,
+                application_id,
+                **payload.model_dump(
+                    exclude={"application_id"}
+                ),
+                generation_version="manual-v1",
+                before_write=lambda: reauthorize(
+                    request, user_id,
+                ),
+            )
+
+            reauthorize(request, user_id)
+
+            return result
+
+        finally:
+            APPLICATION_DOCUMENT_SLOT.release()
+
+    return respond(
+        await run_in_threadpool(operation)
     )

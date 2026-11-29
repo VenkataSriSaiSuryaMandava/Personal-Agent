@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import time
 
 from pathlib import Path
@@ -371,10 +372,94 @@ def workspace_summary(
             "PRAGMA page_size"
         ).fetchone()[0]
 
+        categories = {
+            "discovered_jobs": {
+                "job_sources",
+                "job_listings",
+                "job_import_references",
+                "discovery_provider_throttle",
+            },
+            "documents": {
+                "resume_versions",
+                "application_documents",
+            },
+            "conversations": {
+                "conversations",
+                "conversation_turns",
+            },
+            "workspaces": {
+                "workspace_records",
+                "workspace_audit_events",
+                "job_application_links",
+            },
+            "workflows": {
+                "workflow_runs",
+                "workflow_steps",
+                "workflow_events",
+            },
+            "career_profile": {
+                "career_profiles",
+                "career_audit_events",
+            },
+        }
+
+        breakdown = None
+
+        try:
+            allocation = connection.execute("""
+                SELECT name, SUM(pgsize) AS bytes
+                FROM dbstat
+                GROUP BY name
+            """).fetchall()
+        except sqlite3.OperationalError:
+            allocation = None
+
+        if allocation is not None:
+            objects = {
+                row["name"]: row["tbl_name"]
+                for row in connection.execute("""
+                    SELECT name, tbl_name
+                    FROM sqlite_master
+                    WHERE type IN ('table', 'index')
+                """)
+            }
+
+            breakdown = {
+                category: 0 for category in categories
+            }
+            breakdown["system_and_other"] = 0
+
+            for row in allocation:
+                table = objects.get(
+                    row["name"], row["name"],
+                )
+
+                category = next(
+                    (
+                        key
+                        for key, names in categories.items()
+                        if table in names
+                    ),
+                    "system_and_other",
+                )
+
+                breakdown[category] += row["bytes"]
+
+            remaining = (
+                page_count * page_size
+                - sum(breakdown.values())
+            )
+
+            if remaining >= 0:
+                breakdown["unused_and_overhead"] = remaining
+            else:
+                breakdown = None
+
     return {
         "counts": totals,
         "statuses": statuses,
         "storage": {
+            "allocation_breakdown": breakdown,
             "memory_payload_bytes": memory_bytes,
             "conversation_count": conversations,
             "database_page_bytes": page_count * page_size,

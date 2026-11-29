@@ -401,7 +401,7 @@ def test_public_storage_metadata(environment):
     result = response.json()
 
     assert result["database"] == "sqlite"
-    assert result["schema_version"] == 9
+    assert result["schema_version"] == 10
     assert result["integrity"] == "ok"
     assert result["local_only"] is False
     assert result["encrypted_by_application"] is False

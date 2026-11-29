@@ -17,6 +17,8 @@ from aegis.schemas.workflows import (
     CompanySummaryInput,
     CompanySummaryResult,
     MatchListingInput,
+    RefreshSourceInput,
+    RefreshSourceResult,
 )
 
 
@@ -34,6 +36,17 @@ class Capability:
 
 
 CAPABILITIES = MappingProxyType({
+    "career.refresh_source": Capability(
+        name="career.refresh_source",
+        agent="discovery",
+        version=1,
+        input_model=RefreshSourceInput,
+        output_model=RefreshSourceResult,
+        action=Action.PUBLIC_RESEARCH,
+        data_class=DataClass.PUBLIC,
+        guest_allowed=False,
+        retry_safe=False,
+    ),
     "career.company_summary": Capability(
         name="career.company_summary",
         agent="research",

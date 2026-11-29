@@ -290,6 +290,31 @@ export async function mutateResume(
   })).json();
 }
 
+// Use the existing session-bound, Owner/Guest-scoped download request.
+export async function loadResumePreview(resume: Resume): Promise<Blob | string> {
+  if (resume.media_type !== "application/pdf" && resume.media_type !== "text/plain") {
+    throw new Error("Original preview is supported for PDF and TXT only.");
+  }
+  const response = await request({ kind: "download", id: resume.id });
+  const blob = await response.blob();
+  if (blob.size !== resume.size_bytes || blob.size < 1 || blob.size > 10 * 1024 * 1024) {
+    throw new Error("Document size does not match the saved version.");
+  }
+  const bytes = await blob.arrayBuffer();
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)))
+    .map(byte => byte.toString(16).padStart(2, "0")).join("");
+  if (digest !== resume.sha256.toLowerCase()) {
+    throw new Error("Document integrity check failed. Refresh the library.");
+  }
+  if (resume.media_type === "text/plain") {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  }
+  if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") {
+    throw new Error("The original is not a supported PDF.");
+  }
+  return new Blob([bytes], { type: "application/pdf" });
+}
+
 export async function downloadResume(
   resume: Resume,
   allowed: () => boolean,
