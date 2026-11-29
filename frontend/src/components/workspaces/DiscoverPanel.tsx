@@ -21,6 +21,11 @@ import {
   refreshSource,
   listJobs,
   getJob,
+  getSavedRecommendations,
+  evaluateSavedRecommendations,
+  saveRecommendationFeedback,
+  type SavedRecommendationResult,
+  type SavedRecommendationFeedback,
   saveJob,
   safeJobLink,
   type ListingProvider,
@@ -32,6 +37,12 @@ import {
 } from "@/lib/discovery";
 
 import JobIntelligence from "./JobIntelligence";
+
+import {
+  rankLoadedJobs,
+  type RecommendationEvidence,
+  type RecommendationPreferences,
+} from "@/lib/recommendation-ranking";
 import CareerMatchWorkflow from "./CareerMatchWorkflow";
 
 import {
@@ -87,22 +98,79 @@ function externalSearch(
     search,
   );
 
+  url.searchParams.set("location", "United States");
+
+  if (provider === "indeed") {
+    url.searchParams.delete("location");
+    url.searchParams.set("l", "United States");
+  }
+
   return url.href;
 }
 
 export default function DiscoverPanel({
   onSaved,
   startImport = false,
+  publicMode = false,
   onManageSources,
   onOpenApplications,
 }: {
   onSaved: () => void;
   startImport?: boolean;
+  publicMode?: boolean;
   onManageSources: () => void;
   onOpenApplications: () => void;
 }) {
   const [sources, setSources] = useState<JobSource[]>([]);
   const [jobs, setJobs] = useState<JobListing[]>([]);
+  const [savedFilter, setSavedFilter] =
+    useState<"all" | "saved" | "unsaved">("all");
+
+  const [recommendations, setRecommendations] =
+    useState<Record<string, RecommendationEvidence>>({});
+
+  const [savedRecommendation, setSavedRecommendation] =
+    useState<SavedRecommendationResult | null>(null);
+
+  const [recommendationOrder, setRecommendationOrder] =
+    useState(false);
+
+  const [recommendationPreferences, setRecommendationPreferences] =
+    useState<RecommendationPreferences>({});
+
+  const [feedbackJob, setFeedbackJob] = useState("");
+
+  const [dismissedJobs, setDismissedJobs] =
+    useState<string[]>([]);
+
+  const [showDismissed, setShowDismissed] =
+    useState(false);
+
+  const [recommendationSummary, setRecommendationSummary] =
+    useState("");
+
+  const filteredJobs = jobs.filter(job =>
+    savedFilter === "all" ||
+    (savedFilter === "saved"
+      ? !!job.application_id
+      : !job.application_id)
+  );
+
+  const feedbackFilteredJobs = recommendationOrder
+    ? filteredJobs.filter(job =>
+        showDismissed
+          ? dismissedJobs.includes(String(job.id))
+          : !dismissedJobs.includes(String(job.id))
+      )
+    : filteredJobs;
+
+  const visibleJobs = recommendationOrder
+    ? rankLoadedJobs(
+        feedbackFilteredJobs,
+        recommendations,
+        recommendationPreferences,
+      )
+    : feedbackFilteredJobs;
   const [selected, setSelected] = useState<JobDetail | null>(null);
 
   const [importAssessment, setImportAssessment] =
@@ -124,6 +192,20 @@ export default function DiscoverPanel({
   }, [showImport]);
 
   const [search, setSearch] = useState("");
+  const [role, setRole] = useState("");
+  const [company, setCompany] = useState("");
+  const [experience, setExperience] = useState("all");
+  const [workMode, setWorkMode] = useState("all");
+  const [employmentType, setEmploymentType] = useState("all");
+  const [posted, setPosted] = useState("all");
+  const [sponsorship, setSponsorship] = useState("all");
+  const [salaryMin, setSalaryMin] = useState("");
+  const [salaryMax, setSalaryMax] = useState("");
+  const [industry, setIndustry] = useState("");
+  const [appliedFilters, setAppliedFilters] = useState({
+    role: "", company: "", experience: "all",
+    work_mode: "all", employment_type: "all", posted: "all", sponsorship: "all", salary_min: "", salary_max: "", industry: "",
+  });
   const [location, setLocation] = useState("");
   const [freshness, setFreshness] = useState<Freshness>("all");
   const [appliedLocation, setAppliedLocation] = useState("");
@@ -184,6 +266,59 @@ export default function DiscoverPanel({
     };
   }, []);
 
+  useEffect(() => {
+    if (
+      publicMode ||
+      !recommendationOrder ||
+      !savedRecommendation?.saved
+    ) return;
+
+    let active = true;
+
+    const verify = async () => {
+      if (operation.current) return;
+
+      try {
+        const result = await getSavedRecommendations();
+
+        if (!active || operation.current) return;
+
+        if (
+          !result.saved ||
+          result.stale ||
+          result.saved.revision !==
+            savedRecommendation.saved?.revision
+        ) {
+          setRecommendationOrder(false);
+          setRecommendations({});
+          setRecommendationSummary(
+            "Saved recommendation evidence changed. Restore or rank again.",
+          );
+          setSavedRecommendation(result);
+        }
+      } catch {
+        if (active && !operation.current) {
+          setRecommendationOrder(false);
+          setRecommendations({});
+          setRecommendationSummary(
+            "Recommendation verification unavailable. Restore before using scores.",
+          );
+        }
+      }
+    };
+
+    window.addEventListener("focus", verify);
+
+    return () => {
+      active = false;
+      window.removeEventListener("focus", verify);
+    };
+  }, [
+    publicMode,
+    recommendationOrder,
+    savedRecommendation,
+  ]);
+
   async function perform(action: () => Promise<void>) {
     if (busy || operation.current) return;
 
@@ -212,18 +347,197 @@ export default function DiscoverPanel({
     }
   }
 
+  function applySavedRecommendations(
+    result: SavedRecommendationResult,
+  ) {
+    setSavedRecommendation(result);
+    setRecommendations({});
+    setRecommendationOrder(false);
+    setDismissedJobs([]);
+    setShowDismissed(false);
+    setRecommendationPreferences({});
+    setFeedbackJob("");
+
+    if (!result.saved) {
+      setRecommendationSummary(
+        "No saved recommendation evaluation.",
+      );
+      return;
+    }
+
+    if (result.stale) {
+      setRecommendationSummary(
+        "Saved recommendations are stale. Rank again using current evidence.",
+      );
+      return;
+    }
+
+    const snapshot = result.saved.snapshot;
+
+    const evidence: Record<
+      string, RecommendationEvidence
+    > = {};
+
+    const preferences: RecommendationPreferences = {};
+    const dismissed: string[] = [];
+
+    for (const item of snapshot.candidates) {
+      evidence[item.id] = {
+        score: item.score,
+        coverage: item.coverage,
+        profileRevision:
+          snapshot.evidence.profile_revision,
+        resumeRevision:
+          snapshot.evidence.resume_revision,
+        listingLastSeen: 0,
+        algorithmVersion: snapshot.ranking_version,
+      };
+    }
+
+    for (const [id, feedback] of Object.entries(
+      snapshot.feedback,
+    )) {
+      if (feedback.dismissed) dismissed.push(id);
+
+      if (feedback.preference !== 0) {
+        preferences[id] = feedback.preference;
+      }
+    }
+
+    setRecommendations(evidence);
+    setRecommendationPreferences(preferences);
+    setDismissedJobs(dismissed);
+    setRecommendationOrder(true);
+
+    const scored = snapshot.candidates.filter(
+      item => item.score !== null,
+    ).length;
+
+    const overlap = jobs.filter(
+      job => evidence[job.id],
+    ).length;
+
+    setRecommendationSummary(
+      `${scored} scored · ` +
+      `${snapshot.candidates.length - scored} insufficient evidence · ` +
+      `${overlap} evaluated opportunities in the current results.`,
+    );
+  }
+
+  async function recommendLoadedJobs() {
+    if (publicMode) return;
+
+    const candidates = jobs.slice(0, 30);
+
+    if (!candidates.length) {
+      setRecommendationSummary(
+        "Search for opportunities before ranking them.",
+      );
+      return;
+    }
+
+    setProgress("Evaluating and saving local recommendations");
+
+    const previous = await getSavedRecommendations();
+
+    const result = await evaluateSavedRecommendations(
+      candidates.map(job => job.id),
+      previous.saved?.revision ?? 0,
+    );
+
+    if (!mounted.current) return;
+
+    applySavedRecommendations(result);
+  }
+
+  async function restoreSavedRecommendations() {
+    if (publicMode) return;
+
+    const result = await getSavedRecommendations();
+
+    if (!mounted.current) return;
+
+    applySavedRecommendations(result);
+  }
+
+  async function persistRecommendationFeedback() {
+    if (
+      publicMode ||
+      !savedRecommendation?.saved ||
+      savedRecommendation.stale
+    ) return;
+
+    const current = await getSavedRecommendations();
+
+    if (!mounted.current) return;
+
+    if (
+      !current.saved ||
+      current.stale ||
+      current.saved.revision !==
+        savedRecommendation.saved.revision
+    ) {
+      applySavedRecommendations(current);
+
+      throw new Error(
+        "Saved recommendations changed. Review current results.",
+      );
+    }
+
+    const feedback: SavedRecommendationFeedback = {};
+
+    for (const item of current.saved.snapshot.candidates) {
+      const dismissed = dismissedJobs.includes(item.id);
+
+      const preference =
+        recommendationPreferences[item.id] ?? 0;
+
+      if (dismissed || preference !== 0) {
+        feedback[item.id] = {
+          dismissed,
+          preference,
+        };
+      }
+    }
+
+    const result = await saveRecommendationFeedback(
+      feedback,
+      current.saved.revision,
+    );
+
+    if (!mounted.current) return;
+
+    applySavedRecommendations(result);
+    setNotice("Recommendation feedback saved.");
+  }
+
   async function loadJobs(
     query = appliedSearch,
     filter = appliedProvider,
     offset = 0,
     locationFilter = appliedLocation,
     freshnessFilter = appliedFreshness,
+    filters = appliedFilters,
   ) {
     const page = await listJobs(
       query, filter, offset, locationFilter, freshnessFilter,
+      filters,
     );
 
     if (!mounted.current) return;
+
+    setAppliedFilters(filters);
+    setRecommendations({});
+    setRecommendationOrder(false);
+    setRecommendationSummary("");
+
+    setDismissedJobs([]);
+    setShowDismissed(false);
+
+    setRecommendationPreferences({});
+    setFeedbackJob("");
+
+    setSavedRecommendation(null);
 
     setAppliedSearch(query);
     setAppliedProvider(filter);
@@ -245,7 +559,10 @@ export default function DiscoverPanel({
 
     setNextOffset(page.next_offset);
 
-    if (!offset) setSelected(null);
+    if (!offset) {
+      setSelected(null);
+      setSavedFilter("all");
+    }
   }
 
   async function reload() {
@@ -403,10 +720,9 @@ export default function DiscoverPanel({
     <section className="panel career-panel discover-panel">
       <div className="discover-heading">
         <div className="career-panel-heading">
-          <h2>Discover opportunities</h2>
+          <h2>Discover US opportunities</h2>
           <p className="muted">
-            Search configured job sources. Results are cached
-            locally and do not cover the entire job market.
+            Browse locally cached US opportunities.
           </p>
         </div>
 
@@ -468,7 +784,21 @@ export default function DiscoverPanel({
             setLocation("");
             setFreshness("all");
 
-            await loadJobs("", "", 0, "", "all");
+            setRole("");
+            setCompany("");
+            setExperience("all");
+            setWorkMode("all");
+            setEmploymentType("all");
+            setPosted("all");
+            setSponsorship("all");
+            setSalaryMin("");
+            setSalaryMax("");
+            setIndustry("");
+
+            await loadJobs("", "", 0, "", "all", {
+              role: "", company: "", experience: "all",
+    work_mode: "all", employment_type: "all", posted: "all", sponsorship: "all", salary_min: "", salary_max: "", industry: "",
+            });
 
             if (!mounted.current) return;
 
@@ -534,6 +864,10 @@ export default function DiscoverPanel({
 
       </dialog>
 
+      <details className="discovery-source-summary">
+        <summary>
+          {jobs.length} loaded · {enabledCount} enabled boards
+        </summary>
       <div className="career-metrics discover-metrics career-compact-metrics">
         <div className="career-metric">
           <span>Loaded opportunities</span>
@@ -552,6 +886,8 @@ export default function DiscoverPanel({
           </strong>
         </div>
       </div>
+
+      </details>
 
       {error && (
         <p className="notice error-notice" role="alert">
@@ -577,6 +913,16 @@ export default function DiscoverPanel({
           void perform(() =>
             loadJobs(
               search.trim(), provider, 0, location, freshness,
+              {
+                role, company, experience,
+                work_mode: workMode,
+                employment_type: employmentType,
+                posted,
+                sponsorship,
+                salary_min: salaryMin,
+                salary_max: salaryMax,
+                industry: industry.trim(),
+              },
             ),
           );
         }}
@@ -589,6 +935,41 @@ export default function DiscoverPanel({
             placeholder="e.g. Python software engineer"
             onChange={event => setSearch(event.target.value)}
           />
+        </label>
+
+        <label>
+          Role name
+          <input
+            value={role}
+            maxLength={200}
+            placeholder="Software Engineer"
+            onChange={event => setRole(event.target.value)}
+          />
+        </label>
+
+        <label>
+          Company
+          <input
+            value={company}
+            maxLength={200}
+            placeholder="Employer name"
+            onChange={event => setCompany(event.target.value)}
+          />
+        </label>
+
+        <label>
+          Required experience
+          <select
+            value={experience}
+            onChange={event => setExperience(event.target.value)}
+          >
+            <option value="all">Any experience</option>
+            <option value="0-2">0–2 years</option>
+            <option value="3-5">3–5 years</option>
+            <option value="6-10">6–10 years</option>
+            <option value="11+">11+ years</option>
+            <option value="unknown">Not specified</option>
+          </select>
         </label>
 
         <label>
@@ -619,8 +1000,102 @@ export default function DiscoverPanel({
           <input
             value={location}
             maxLength={200}
-            placeholder="City, region or country"
+            placeholder="US city or state"
             onChange={event => setLocation(event.target.value)}
+          />
+        </label>
+
+        <label>
+          Work arrangement
+          <select
+            value={workMode}
+            onChange={event => setWorkMode(event.target.value)}
+          >
+            <option value="all">Any arrangement</option>
+            <option value="remote">Remote</option>
+            <option value="hybrid">Hybrid</option>
+            <option value="onsite">On-site</option>
+            <option value="unknown">Not specified</option>
+          </select>
+        </label>
+
+        <label>
+          Employment type
+          <select
+            value={employmentType}
+            onChange={event => setEmploymentType(event.target.value)}
+          >
+            <option value="all">Any employment type</option>
+            <option value="full_time">Full-time</option>
+            <option value="part_time">Part-time</option>
+            <option value="contract">Contract</option>
+            <option value="internship">Internship</option>
+            <option value="temporary">Temporary</option>
+            <option value="unknown">Not specified</option>
+          </select>
+        </label>
+
+        <label>
+          Date posted
+          <select
+            value={posted}
+            onChange={event => setPosted(event.target.value)}
+          >
+            <option value="all">Any posting date</option>
+            <option value="1">Past 24 hours</option>
+            <option value="7">Past week</option>
+            <option value="14">Past two weeks</option>
+            <option value="30">Past month</option>
+            <option value="unknown">Not specified</option>
+          </select>
+        </label>
+
+        <label>
+          Visa sponsorship
+          <select
+            value={sponsorship}
+            onChange={event => setSponsorship(event.target.value)}
+          >
+            <option value="all">Any sponsorship status</option>
+            <option value="available">Explicitly available</option>
+            <option value="unavailable">Explicitly unavailable</option>
+            <option value="unknown">Not established</option>
+          </select>
+        </label>
+
+        <label>
+          Minimum annual salary (USD)
+          <input
+            type="number"
+            min={0}
+            max={10000000}
+            step={1}
+            placeholder="Any minimum"
+            value={salaryMin}
+            onChange={event => setSalaryMin(event.target.value)}
+          />
+        </label>
+
+        <label>
+          Maximum annual salary (USD)
+          <input
+            type="number"
+            min={0}
+            max={10000000}
+            step={1}
+            placeholder="Any maximum"
+            value={salaryMax}
+            onChange={event => setSalaryMax(event.target.value)}
+          />
+        </label>
+
+        <label>
+          Industry (explicit listing evidence)
+          <input
+            value={industry}
+            maxLength={100}
+            placeholder="Technology"
+            onChange={event => setIndustry(event.target.value)}
           />
         </label>
 
@@ -657,7 +1132,21 @@ export default function DiscoverPanel({
             setLocation("");
             setFreshness("all");
 
-            void perform(() => loadJobs("", "", 0, "", "all"));
+            setRole("");
+            setCompany("");
+            setExperience("all");
+            setWorkMode("all");
+            setEmploymentType("all");
+            setPosted("all");
+            setSponsorship("all");
+            setSalaryMin("");
+            setSalaryMax("");
+            setIndustry("");
+
+            void perform(() => loadJobs("", "", 0, "", "all", {
+              role: "", company: "", experience: "all",
+    work_mode: "all", employment_type: "all", posted: "all", sponsorship: "all", salary_min: "", salary_max: "", industry: "",
+            }));
           }}
         >
           Clear filters
@@ -1063,11 +1552,289 @@ export default function DiscoverPanel({
       <div className="career-result-pane">
         <div className="career-result-heading">
           <strong>Opportunities</strong>
-          <span className="muted">{jobs.length} loaded</span>
+          <span className="muted">
+            {visibleJobs.length} of {jobs.length} loaded
+          </span>
         </div>
 
+      <div className="discovery-result-controls">
+        <div className="discover-toolbar">
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={publicMode || busy || jobs.length === 0}
+            onClick={() => void perform(recommendLoadedJobs)}
+          >
+            <BriefcaseBusiness size={16}/>
+            Rank by my profile
+          </button>
+
+          {!publicMode && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy}
+              onClick={() =>
+                void perform(restoreSavedRecommendations)
+              }
+            >
+              Restore saved ranking
+            </button>
+          )}
+
+          {!publicMode && recommendationOrder &&
+            savedRecommendation?.saved &&
+            !savedRecommendation.stale && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy}
+                onClick={() =>
+                  void perform(persistRecommendationFeedback)
+                }
+              >
+                Save recommendation feedback
+              </button>
+            )}
+
+          {recommendationOrder && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy}
+              onClick={() => {
+                setRecommendationOrder(false);
+                setRecommendations({});
+                setRecommendationSummary("");
+              }}
+            >
+              Restore search order
+            </button>
+          )}
+        </div>
+
+        {recommendationOrder && (
+          <div className="discover-toolbar">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy || dismissedJobs.length === 0}
+              onClick={() => setShowDismissed(value => !value)}
+            >
+              {showDismissed
+                ? "Show recommendations"
+                : `Show dismissed (${dismissedJobs.length})`}
+            </button>
+
+            {dismissedJobs.length > 0 && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy}
+                onClick={() => {
+                  setDismissedJobs([]);
+                  setShowDismissed(false);
+                }}
+              >
+                Restore all
+              </button>
+            )}
+          </div>
+        )}
+
+        {recommendationSummary && (
+          <div className="notice" role="status">
+            <strong>Local compatibility recommendations</strong>
+            <p>{recommendationSummary}</p>
+            <p className="muted">
+              Compatibility is not hiring probability or
+              confirmation of eligibility. Re-rank after
+              changing your resume or profile.
+            </p>
+          </div>
+        )}
+
+        <label>
+          Application status (loaded results)
+          <select
+            value={savedFilter}
+            onChange={event => setSavedFilter(
+              event.target.value as
+                "all" | "saved" | "unsaved",
+            )}
+          >
+            <option value="all">All opportunities</option>
+            <option value="unsaved">Not yet saved</option>
+            <option value="saved">Saved to Applications</option>
+          </select>
+        </label>
+      </div>
+
+      {!busy && jobs.length > 0 &&
+        visibleJobs.length === 0 && (
+          <p className="muted" role="status">
+            No loaded opportunities match this status.
+            {nextOffset !== null &&
+              " Load more results to continue browsing."}
+          </p>
+        )}
+
+      {recommendationOrder && !showDismissed && (
+        <div className="discovery-result-controls">
+          <label>
+            Recommendation feedback
+            <select
+              value={feedbackJob}
+              disabled={busy}
+              onChange={event => setFeedbackJob(event.target.value)}
+            >
+              <option value="">Select an evaluated opportunity</option>
+              {visibleJobs
+                .filter(job => recommendations[job.id])
+                .map(job => (
+                  <option key={job.id} value={String(job.id)}>
+                    {job.title}
+                    {recommendationPreferences[String(job.id)] === 1
+                      ? " · Preferred"
+                      : recommendationPreferences[String(job.id)] === -1
+                        ? " · Lower priority"
+                        : ""}
+                  </option>
+                ))}
+            </select>
+          </label>
+
+          <div className="discover-toolbar">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={
+                busy ||
+                !feedbackJob ||
+                !visibleJobs.some(
+                  job => String(job.id) === feedbackJob &&
+                    !!recommendations[job.id]
+                )
+              }
+              onClick={() => {
+                setRecommendationPreferences(previous => ({
+                  ...previous,
+                  [feedbackJob]: 1,
+                }));
+              }}
+            >
+              More like this
+            </button>
+
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={
+                busy ||
+                !feedbackJob ||
+                !visibleJobs.some(
+                  job => String(job.id) === feedbackJob &&
+                    !!recommendations[job.id]
+                )
+              }
+              onClick={() => {
+                setRecommendationPreferences(previous => ({
+                  ...previous,
+                  [feedbackJob]: -1,
+                }));
+              }}
+            >
+              Less like this
+            </button>
+
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={
+                busy ||
+                !feedbackJob ||
+                !recommendationPreferences[feedbackJob]
+              }
+              onClick={() => {
+                setRecommendationPreferences(previous => {
+                  const next = { ...previous };
+                  delete next[feedbackJob];
+                  return next;
+                });
+              }}
+            >
+              Undo feedback
+            </button>
+
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={
+                busy ||
+                Object.keys(recommendationPreferences).length === 0
+              }
+              onClick={() => {
+                setRecommendationPreferences({});
+                setFeedbackJob("");
+              }}
+            >
+              Reset feedback
+            </button>
+          </div>
+
+          <p className="muted">
+            Feedback adjusts the priority of selected opportunities
+            and similar job titles. Your compatibility score
+            and Career profile remain unchanged.
+          </p>
+        </div>
+      )}
+
+      {recommendationOrder && visibleJobs.length > 0 && (
+        <div className="discovery-result-controls">
+          <label>
+            {showDismissed
+              ? "Restore opportunity"
+              : "Dismiss opportunity"}
+            <select
+              value=""
+              disabled={busy}
+              onChange={event => {
+                const id = event.target.value;
+                if (!id) return;
+
+                if (showDismissed) {
+                  setDismissedJobs(previous =>
+                    previous.filter(value => value !== id)
+                  );
+                } else {
+                  setDismissedJobs(previous =>
+                    previous.includes(id)
+                      ? previous
+                      : [...previous, id]
+                  );
+                }
+              }}
+            >
+              <option value="">Select an opportunity</option>
+              {visibleJobs
+                .filter(job => recommendations[job.id])
+                .map(job => (
+                <option
+                  key={job.id}
+                  value={String(job.id)}
+                >
+                  {job.title}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+      )}
+
       <div className="discover-results">
-        {jobs.map(job => {
+        {visibleJobs.map(job => {
+          const recommendation = recommendations[job.id];
 
           return (
             <article
@@ -1094,6 +1861,14 @@ export default function DiscoverPanel({
                       })}
                     >
                       {job.title}
+              {recommendationOrder && recommendation && (
+                <small className="muted">
+                  {" · "}
+                  {recommendation.score === null
+                    ? "Insufficient evidence"
+                    : `${recommendation.score}% compatibility`}
+                </small>
+              )}
                     </button>
                   </h3>
                   <p>{job.company}</p>

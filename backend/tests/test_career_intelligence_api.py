@@ -47,7 +47,7 @@ def intelligence(authenticated_environment):
                 "Python\nSQL\n"
                 "Preferred qualifications\nDocker"
             ),
-            location="San Francisco",
+            location="San Francisco, CA",
             department="Engineering",
             work_mode="remote",
             employment_type="Full-time",
@@ -314,3 +314,141 @@ def test_local_matching_requires_no_network(
     assert client.get(
         ENDPOINT, params={"id": job["id"]},
     ).status_code == 200
+
+
+
+RECOMMENDATIONS = "/api/v1/career/recommendations"
+
+
+def test_recommendation_api_round_trip(intelligence):
+    client, _, _, job = intelligence
+
+    initial = client.get(RECOMMENDATIONS)
+    assert initial.status_code == 200
+    assert initial.json()["saved"] is None
+
+    response = client.post(
+        RECOMMENDATIONS,
+        json={
+            "action": "evaluate",
+            "expected_revision": 0,
+            "identifiers": [job["id"]],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+
+    result = response.json()
+
+    assert result["stale"] is False
+    assert result["saved"]["revision"] == 1
+
+    candidate = result["saved"]["snapshot"]["candidates"][0]
+
+    assert candidate["id"] == job["id"]
+    assert len(candidate["listing_sha256"]) == 64
+
+    feedback = {
+        job["id"]: {
+            "dismissed": True,
+            "preference": -1,
+        },
+    }
+
+    response = client.post(
+        RECOMMENDATIONS,
+        json={
+            "action": "feedback",
+            "expected_revision": 1,
+            "feedback": feedback,
+        },
+    )
+
+    assert response.status_code == 200, response.text
+
+    saved = client.get(RECOMMENDATIONS).json()["saved"]
+
+    assert saved["revision"] == 2
+    assert saved["snapshot"]["feedback"] == feedback
+    assert saved["snapshot"]["candidates"][0] == candidate
+
+    conflict = client.post(
+        RECOMMENDATIONS,
+        json={
+            "action": "feedback",
+            "expected_revision": 1,
+            "feedback": {},
+        },
+    )
+
+    assert conflict.status_code == 409
+
+
+def test_recommendation_api_unauthenticated():
+    with TestClient(app) as client:
+        assert client.get(
+            RECOMMENDATIONS
+        ).status_code in {401, 403}
+
+        assert client.post(
+            RECOMMENDATIONS,
+            json={
+                "action": "evaluate",
+                "expected_revision": 0,
+                "identifiers": [str(uuid4())],
+            },
+        ).status_code in {401, 403}
+
+
+def test_recommendation_api_unknown_listing(intelligence):
+    client, _, _, _ = intelligence
+
+    response = client.post(
+        RECOMMENDATIONS,
+        json={
+            "action": "evaluate",
+            "expected_revision": 0,
+            "identifiers": [str(uuid4())],
+        },
+    )
+
+    assert response.status_code == 404
+
+
+def test_recommendation_api_rejects_client_score(intelligence):
+    client, _, _, job = intelligence
+
+    response = client.post(
+        RECOMMENDATIONS,
+        json={
+            "action": "evaluate",
+            "expected_revision": 0,
+            "identifiers": [job["id"]],
+            "score": 100,
+        },
+    )
+
+    assert response.status_code == 422
+
+
+def test_recommendation_api_guest_denied(
+    intelligence, monkeypatch,
+):
+    client, _, _, _ = intelligence
+
+    monkeypatch.setattr(
+        api, "public_runtime", lambda: True,
+    )
+
+    assert client.get(
+        RECOMMENDATIONS
+    ).status_code == 403
+
+    assert client.post(
+        RECOMMENDATIONS,
+        json={
+            "action": "feedback",
+            "expected_revision": 0,
+            "feedback": {},
+        },
+    ).status_code == 403

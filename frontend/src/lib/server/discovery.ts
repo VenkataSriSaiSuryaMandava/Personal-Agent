@@ -15,7 +15,7 @@ import {
 } from "./auth";
 
 type Endpoint =
-  "sources" | "source" | "jobs" | "job" | "match" | "import" | "import/manage";
+  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -30,6 +30,7 @@ const METHODS: Record<Endpoint, string[]> = {
   jobs: ["GET"],
   job: ["GET", "POST"],
   match: ["GET"],
+  recommendations: ["GET", "POST"],
   import: ["POST"],
   "import/manage": ["POST"],
 };
@@ -44,6 +45,8 @@ function endpointPath(endpoint: Endpoint) {
       return "/api/v1/career/jobs";
     case "job":
       return "/api/v1/career/job";
+    case "recommendations":
+      return "/api/v1/career/recommendations";
     case "match":
       return "/api/v1/career/match";
     case "import":
@@ -150,6 +153,20 @@ function validatedQuery(
     }
 
     switch (key) {
+      case "experience":
+        if (!["all", "0-2", "3-5", "6-10", "11+", "unknown"].includes(value)) {
+          throw new Error("Invalid experience filter");
+        }
+        break;
+
+      case "us_only":
+        if (value !== "1") {
+          throw new Error("Invalid geographic filter");
+        }
+        break;
+
+      case "role":
+      case "company":
       case "q":
       case "location":
         if (
@@ -157,6 +174,43 @@ function validatedQuery(
           /[\p{Cc}\p{Cf}]/u.test(value)
         ) {
           throw new Error("Invalid search");
+        }
+        break;
+
+      case "work_mode":
+        if (!["all", "remote", "hybrid", "onsite", "unknown"].includes(value)) {
+          throw new Error("Invalid work arrangement");
+        }
+        break;
+
+      case "employment_type":
+        if (!["all", "full_time", "part_time", "contract", "internship", "temporary", "unknown"].includes(value)) {
+          throw new Error("Invalid employment type");
+        }
+        break;
+
+      case "sponsorship":
+        if (!["all", "available", "unavailable", "unknown"].includes(value)) {
+          throw new Error("Invalid sponsorship filter");
+        }
+        break;
+
+      case "salary_min":
+      case "salary_max":
+        if (!/^[0-9]{1,8}$/.test(value) || Number(value) > 10000000) {
+          throw new Error("Invalid salary filter");
+        }
+        break;
+
+      case "industry":
+        if (value.length > 100 || /[\p{Cc}\p{Cf}]/u.test(value)) {
+          throw new Error("Invalid industry filter");
+        }
+        break;
+
+      case "posted":
+        if (!["all", "1", "7", "14", "30", "unknown"].includes(value)) {
+          throw new Error("Invalid posting date filter");
         }
         break;
 
@@ -306,7 +360,8 @@ export async function discoveryGateway(
     const signal = AbortSignal.timeout(
       endpoint === "source" ||
         endpoint === "import" ||
-        endpoint === "import/manage"
+        endpoint === "import/manage" ||
+        endpoint === "recommendations"
         ? 30000 : 10000,
     );
 

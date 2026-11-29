@@ -224,7 +224,7 @@ def test_schema_v7_migration(
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 10
+        ).fetchone()[0] == 11
 
         for table, records in before.items():
             assert [

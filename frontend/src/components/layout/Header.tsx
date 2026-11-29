@@ -1,5 +1,8 @@
 "use client";
 
+import { useContext } from "react";
+import { SessionActionContext } from "@/components/auth/SessionAction";
+
 import { Moon, Sun, Shield } from "lucide-react";
 import type { Workspace } from "@/lib/navigation";
 import CommandPalette from "@/components/ui/CommandPalette";
@@ -24,6 +27,7 @@ export default function Header({
   onNavigate,
   commandDisabled,
 }: HeaderProps) {
+  const sessionAction = useContext(SessionActionContext);
   return (
     <header className="topbar">
       <div className="breadcrumb">
@@ -35,10 +39,13 @@ export default function Header({
           onNavigate={onNavigate}
           disabled={commandDisabled}
         />
-        <span className="mode-label">
-          <Shield size={14} />
-          {guest ? "Public workspace" : "Owner workspace"}
-        </span>
+        {guest && (
+          <span className="mode-label">
+            <Shield size={14}/>
+            Guest workspace
+          </span>
+        )}
+        {sessionAction}
 
         <Button
           variant="icon"

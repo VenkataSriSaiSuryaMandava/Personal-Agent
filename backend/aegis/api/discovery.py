@@ -263,6 +263,9 @@ def jobs(
 ):
     allowed = {
         "q", "provider", "location", "freshness", "limit", "offset",
+        "work_mode", "employment_type", "posted",
+        "sponsorship", "salary_min", "salary_max", "industry",
+        "role", "company", "experience", "us_only",
     }
 
     params = list(
@@ -276,6 +279,78 @@ def jobs(
         or len(keys) != len(set(keys))
     ):
         deny(422, "Invalid query")
+
+    from aegis.services.job_search_filters import EXPERIENCE_FILTERS
+
+    role = request.query_params.get("role", "")
+    company = request.query_params.get("company", "")
+    experience = request.query_params.get("experience", "all")
+    us_only = request.query_params.get("us_only", "1")
+
+    for value in (role, company):
+        if len(value) > 200 or any(
+            unicodedata.category(char) in {"Cc", "Cf"}
+            for char in value
+        ):
+            deny(422, "Invalid filter")
+
+    if experience not in EXPERIENCE_FILTERS or us_only != "1":
+        deny(422, "Invalid discovery filter")
+
+    from aegis.services.job_search_filters import (
+        WORK_MODE_FILTERS,
+        EMPLOYMENT_FILTERS,
+        POSTED_FILTERS,
+        SPONSORSHIP_FILTERS,
+    )
+
+    work_mode = request.query_params.get("work_mode", "all")
+    employment_type = request.query_params.get(
+        "employment_type", "all"
+    )
+    posted = request.query_params.get("posted", "all")
+
+    sponsorship = request.query_params.get(
+        "sponsorship", "all"
+    )
+    industry = request.query_params.get("industry", "")
+
+    if sponsorship not in SPONSORSHIP_FILTERS:
+        deny(422, "Invalid sponsorship filter")
+
+    if len(industry) > 100 or any(
+        unicodedata.category(char) in {"Cc", "Cf"}
+        for char in industry
+    ):
+        deny(422, "Invalid industry filter")
+
+    salaries = []
+
+    for field in ("salary_min", "salary_max"):
+        raw = request.query_params.get(field, "0")
+
+        if (
+            not raw.isascii()
+            or not raw.isdigit()
+            or len(raw) > 8
+            or int(raw) > 10000000
+        ):
+            deny(422, "Invalid salary filter")
+
+        salaries.append(int(raw))
+
+    salary_min, salary_max = salaries
+
+    if salary_max and salary_min > salary_max:
+        deny(422, "Invalid salary range")
+
+
+    if (
+        work_mode not in WORK_MODE_FILTERS
+        or employment_type not in EMPLOYMENT_FILTERS
+        or posted not in POSTED_FILTERS
+    ):
+        deny(422, "Invalid advanced discovery filter")
 
     query = request.query_params.get("q", "")
     location = request.query_params.get("location", "")
@@ -327,6 +402,17 @@ def jobs(
         provider=provider,
         location=location,
         freshness=freshness,
+        work_mode=work_mode,
+        employment_type=employment_type,
+        posted=posted,
+        sponsorship=sponsorship,
+        salary_min=salary_min,
+        salary_max=salary_max,
+        industry=industry,
+        role=role,
+        company=company,
+        experience=experience,
+        us_only=True,
         limit=limit,
         offset=offset,
     ))
@@ -544,6 +630,142 @@ async def manage_import(
 
         finally:
             IMPORT_SLOT.release()
+
+    return respond(
+        await run_in_threadpool(operation)
+    )
+
+
+
+# Persistent Owner recommendation snapshots.
+
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field
+
+from aegis.services import recommendations as recommendation_service
+from aegis.storage import recommendations as recommendation_storage
+
+
+class RecommendationFeedback(BaseModel):
+    model_config = ConfigDict(
+        strict=True, extra="forbid",
+    )
+
+    dismissed: bool
+    preference: Literal[-1, 0, 1]
+
+
+class RecommendationAction(BaseModel):
+    model_config = ConfigDict(
+        strict=True, extra="forbid",
+    )
+
+    action: Literal["evaluate", "feedback"]
+
+    expected_revision: int = Field(
+        ge=0, le=2147483647,
+    )
+
+    identifiers: list[str] = Field(
+        default_factory=list, max_length=30,
+    )
+
+    feedback: dict[str, RecommendationFeedback] = Field(
+        default_factory=dict, max_length=30,
+    )
+
+
+def require_recommendation_owner():
+    if (
+        public_runtime()
+        or os.getenv("AEGIS_PUBLIC_DEMO") == "1"
+    ):
+        deny(403, "Private recommendations require Owner access")
+
+
+@router.get("/recommendations")
+def saved_recommendations(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    require_recommendation_owner()
+    no_query(request)
+
+    result = execute(
+        recommendation_service.read_verified_snapshot,
+        user_id,
+    )
+
+    reauthorize(request, user_id)
+
+    return respond(result)
+
+
+@router.post("/recommendations")
+async def recommendation_action(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    require_recommendation_owner()
+    no_query(request)
+
+    payload = await read_payload(
+        request, RecommendationAction, BODY_LIMIT,
+    )
+
+    for identifier in payload.identifiers:
+        valid_id(identifier)
+
+    for identifier in payload.feedback:
+        valid_id(identifier)
+
+    if payload.action == "evaluate":
+        if not payload.identifiers or payload.feedback:
+            deny(422, "Invalid evaluation request")
+    elif payload.identifiers:
+        deny(422, "Unexpected candidate identifiers")
+
+    def operation():
+        require_recommendation_owner()
+        reauthorize(request, user_id)
+
+        if not MATCH_SLOT.acquire(blocking=False):
+            deny(429, "Recommendation evaluation busy")
+
+        try:
+            def check_session():
+                require_recommendation_owner()
+                reauthorize(request, user_id)
+
+            if payload.action == "evaluate":
+                result = execute(
+                    recommendation_service.evaluate_snapshot,
+                    user_id,
+                    payload.identifiers,
+                    payload.expected_revision,
+                    check_session,
+                )
+            else:
+                result = execute(
+                    recommendation_service.update_feedback,
+                    user_id,
+                    {
+                        key: value.model_dump()
+                        for key, value in payload.feedback.items()
+                    },
+                    payload.expected_revision,
+                    check_session,
+                )
+
+            check_session()
+
+            return result
+
+        except recommendation_storage.RecommendationConflict:
+            deny(409, "Recommendation changed or became stale")
+
+        finally:
+            MATCH_SLOT.release()
 
     return respond(
         await run_in_threadpool(operation)

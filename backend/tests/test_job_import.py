@@ -251,6 +251,7 @@ def test_import_reuses_secure_refresh(
             JobListing(
                 external_id="123",
                 title="Synthetic Engineer",
+                location="San Francisco, CA",
                 posting_url=IMPORT_URL,
                 description="Synthetic engineering requirements",
             ),

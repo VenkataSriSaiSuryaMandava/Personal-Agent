@@ -10,7 +10,7 @@ from aegis.storage.database import (
 from aegis.storage.settings import ApplicationSettings
 
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 
 def initialize_database(
@@ -1164,3 +1164,28 @@ def initialize_database(
             """)
 
             connection.execute("PRAGMA user_version = 10")
+
+            version = 10
+
+        if version == 10:
+
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS recommendation_snapshots (
+                    user_id INTEGER PRIMARY KEY,
+                    payload TEXT NOT NULL CHECK (
+                        length(CAST(payload AS BLOB))
+                        BETWEEN 2 AND 262144
+                    ),
+                    revision INTEGER NOT NULL CHECK (
+                        revision >= 1
+                    ),
+                    updated_at INTEGER NOT NULL,
+                    FOREIGN KEY (user_id)
+                        REFERENCES users(id)
+                        ON DELETE CASCADE
+                )
+            """)
+
+            connection.execute(
+                "PRAGMA user_version = 11"
+            )

@@ -527,6 +527,17 @@ def list_jobs(
     provider=None,
     location="",
     freshness="all",
+    role="",
+    company="",
+    experience="all",
+    us_only=False,
+    work_mode="all",
+    employment_type="all",
+    posted="all",
+    sponsorship="all",
+    salary_min=0,
+    salary_max=0,
+    industry="",
     limit=50,
     offset=0,
 ):
@@ -580,6 +591,57 @@ def list_jobs(
     if freshness not in {"all", "fresh", "stale"}:
         raise ValueError("Invalid freshness")
 
+    from aegis.services.job_search_filters import (
+        us_eligible,
+        experience_matches,
+        EXPERIENCE_FILTERS,
+    )
+
+    for value in (role, company):
+        if not isinstance(value, str) or len(value) > 200:
+            raise ValueError("Invalid filter")
+
+    if experience not in EXPERIENCE_FILTERS:
+        raise ValueError("Invalid experience filter")
+
+    if type(us_only) is not bool:
+        raise ValueError("Invalid geographic filter")
+
+    role = role.strip().lower()
+    company = company.strip().lower()
+
+    from aegis.services.job_search_filters import (
+        WORK_MODE_FILTERS,
+        EMPLOYMENT_FILTERS,
+        POSTED_FILTERS,
+        employment_matches,
+        posted_matches,
+        SPONSORSHIP_FILTERS,
+        evidence_matches,
+    )
+
+    if work_mode not in WORK_MODE_FILTERS:
+        raise ValueError("Invalid work arrangement")
+
+    if employment_type not in EMPLOYMENT_FILTERS:
+        raise ValueError("Invalid employment type")
+
+    if sponsorship not in SPONSORSHIP_FILTERS:
+        raise ValueError("Invalid sponsorship filter")
+
+    for value in (salary_min, salary_max):
+        if type(value) is not int or not 0 <= value <= 10000000:
+            raise ValueError("Invalid salary filter")
+
+    if salary_max and salary_min > salary_max:
+        raise ValueError("Invalid salary range")
+
+    if not isinstance(industry, str) or len(industry) > 100:
+        raise ValueError("Invalid industry filter")
+
+    if posted not in POSTED_FILTERS:
+        raise ValueError("Invalid posted filter")
+
     terms = list(dict.fromkeys(query.lower().split()))
     query = json.dumps(terms)
     location = location.strip().lower()
@@ -591,6 +653,36 @@ def list_jobs(
             "aegis_job_group",
             4,
             grouping_key,
+            deterministic=True,
+        )
+
+        c.create_function(
+            "aegis_us_eligible", 1,
+            us_eligible, deterministic=True,
+        )
+        c.create_function(
+            "aegis_experience_matches", 2,
+            experience_matches, deterministic=True,
+        )
+
+        c.create_function(
+            "aegis_employment_matches",
+            2,
+            employment_matches,
+            deterministic=True,
+        )
+
+        c.create_function(
+            "aegis_posted_matches",
+            3,
+            posted_matches,
+            deterministic=True,
+        )
+
+        c.create_function(
+            "aegis_evidence_matches",
+            5,
+            evidence_matches,
             deterministic=True,
         )
 
@@ -641,6 +733,26 @@ def list_jobs(
             WHERE j.user_id = ?
                 AND j.is_open = 1
                 AND s.enabled = 1
+                AND (? = 0 OR aegis_us_eligible(j.location))
+                AND (? = '' OR instr(lower(j.title), ?) > 0)
+                AND (
+                    ? = '' OR instr(lower(COALESCE(
+                        NULLIF(j.employer_name, ''), s.company
+                    )), ?) > 0
+                )
+                AND aegis_experience_matches(j.description, ?)
+                AND (
+                    ? = 'all' OR j.work_mode = ?
+                )
+                AND aegis_employment_matches(
+                    j.employment_type, ?
+                )
+                AND aegis_posted_matches(
+                    j.published_at, ?, ?
+                )
+                AND aegis_evidence_matches(
+                    j.description, ?, ?, ?, ?
+                )
                 AND (? IS NULL OR s.provider = ?)
                 AND (
                     ? = ''
@@ -801,6 +913,14 @@ def list_jobs(
         """, (
             now - CACHE_TTL, now,
             user_id,
+            int(us_only),
+            role, role,
+            company, company,
+            experience,
+            work_mode, work_mode,
+            employment_type,
+            posted, now,
+            sponsorship, salary_min, salary_max, industry,
             provider, provider,
             location, location,
             freshness,
