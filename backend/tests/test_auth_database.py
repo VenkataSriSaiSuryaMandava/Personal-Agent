@@ -70,6 +70,9 @@ def test_version_one_migration_preserves_data(database_path):
 
     with connect(database_path) as connection:
 
+        connection.execute("DROP TABLE IF EXISTS application_documents")
+        connection.execute("DROP TABLE IF EXISTS job_import_references")
+        connection.execute("DROP TABLE IF EXISTS discovery_provider_throttle")
         connection.execute("DROP TABLE job_application_links")
         connection.execute("DROP TABLE job_listings")
         connection.execute("DROP TABLE job_sources")

@@ -12,7 +12,10 @@ from pydantic import (
     field_validator,
 )
 
-Provider = Literal["greenhouse", "lever", "ashby"]
+Provider = Literal[
+    "greenhouse", "lever", "ashby", "smartrecruiters",
+    "jobicy", "remoteok", "wwr",
+]
 
 MAX_SOURCES = 100
 MAX_LISTINGS_PER_SOURCE = 1000
@@ -80,6 +83,7 @@ class JobListing(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     location: str = Field(default="", max_length=500)
     department: str = Field(default="", max_length=300)
+    employer_name: str = Field(default="", max_length=160)
     description: str = Field(default="", max_length=30000)
     employment_type: str = Field(default="", max_length=100)
 
@@ -122,3 +126,89 @@ class SaveJobInput(BaseModel):
     )
 
     id: str = Field(min_length=36, max_length=36)
+
+
+class ManualJobInput(BaseModel):
+    model_config = ConfigDict(
+        strict=True,
+        extra="forbid",
+    )
+
+    original_url: str = Field(
+        min_length=1, max_length=2000,
+    )
+    title: str = Field(
+        min_length=1, max_length=160,
+    )
+    company: str = Field(
+        min_length=1, max_length=160,
+    )
+    description: str = Field(
+        min_length=1, max_length=30000,
+    )
+    location: str = Field(
+        default="", max_length=500,
+    )
+    employment_type: str = Field(
+        default="", max_length=100,
+    )
+    work_mode: Literal[
+        "unknown", "remote", "hybrid", "onsite"
+    ] = "unknown"
+
+    @field_validator(
+        "title", "company", "location",
+        "employment_type", "description",
+    )
+    @classmethod
+    def validate_text(cls, value, info):
+        value.encode("utf-8", errors="strict")
+
+        multiline = info.field_name == "description"
+
+        if any(
+            unicodedata.category(char) in {"Cc", "Cf"}
+            and not (
+                multiline and char in "\n\r\t"
+            )
+            for char in value
+        ):
+            raise ValueError("Invalid import text")
+
+        value = value.strip()
+
+        if info.field_name in {
+            "title", "company", "description",
+        } and not value:
+            raise ValueError("Required import text missing")
+
+        return value
+
+
+class JobImportInput(BaseModel):
+    model_config = ConfigDict(
+        strict=True,
+        extra="forbid",
+    )
+
+    action: Literal["resolve", "retrieve", "manual"]
+    original_url: str = Field(
+        min_length=1, max_length=2000,
+    )
+    manual: ManualJobInput | None = None
+
+
+class ManualJobAction(BaseModel):
+    model_config = ConfigDict(
+        strict=True,
+        extra="forbid",
+    )
+
+    id: str = Field(min_length=36, max_length=36)
+    action: Literal["update", "delete"]
+    expected_token: str = Field(
+        min_length=64,
+        max_length=64,
+        pattern=r"^[0-9a-f]{64}$",
+    )
+    manual: ManualJobInput | None = None

@@ -73,12 +73,29 @@ class QualificationEvidence(BaseModel):
     )
 
 
+class MatchProvenance(BaseModel):
+    model_config = ConfigDict(
+        strict=True, extra="forbid",
+    )
+
+    listing_id: str = Field(min_length=36, max_length=36)
+    listing_last_seen_at: int = Field(ge=0)
+    listing_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    profile_revision: int = Field(ge=0)
+    resume_id: str | None = None
+    resume_revision: int | None = Field(default=None, ge=1)
+    resume_text_sha256: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$",
+    )
+
+
 class MatchResult(BaseModel):
     model_config = ConfigDict(
         strict=True, extra="forbid",
     )
 
     algorithm_version: Literal["1.0"] = "1.0"
+    provenance: MatchProvenance | None = None
 
     score: int | None = Field(
         default=None, ge=0, le=100,

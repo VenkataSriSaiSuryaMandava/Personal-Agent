@@ -14,12 +14,14 @@ import {
   requireSession,
 } from "./auth";
 
-type Endpoint = "sources" | "source" | "jobs" | "job" | "match";
+type Endpoint =
+  "sources" | "source" | "jobs" | "job" | "match" | "import" | "import/manage";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const MAX_REQUEST = 8192;
+const MAX_IMPORT_REQUEST = 256 * 1024;
 const MAX_RESPONSE = 4 * 1024 * 1024;
 
 const METHODS: Record<Endpoint, string[]> = {
@@ -28,6 +30,8 @@ const METHODS: Record<Endpoint, string[]> = {
   jobs: ["GET"],
   job: ["GET", "POST"],
   match: ["GET"],
+  import: ["POST"],
+  "import/manage": ["POST"],
 };
 
 function endpointPath(endpoint: Endpoint) {
@@ -42,6 +46,10 @@ function endpointPath(endpoint: Endpoint) {
       return "/api/v1/career/job";
     case "match":
       return "/api/v1/career/match";
+    case "import":
+      return "/api/v1/career/import";
+    case "import/manage":
+      return "/api/v1/career/import/manage";
   }
 }
 
@@ -160,7 +168,10 @@ function validatedQuery(
 
       case "provider":
         if (
-          !["greenhouse", "lever", "ashby"]
+          ![
+            "greenhouse", "lever", "ashby", "smartrecruiters",
+            "jobicy", "remoteok", "wwr", "manual",
+          ]
             .includes(value)
         ) {
           throw new Error("Invalid provider");
@@ -268,7 +279,10 @@ export async function discoveryGateway(
     try {
       body = await boundedText(
         request.body,
-        MAX_REQUEST,
+        endpoint === "import" ||
+          endpoint === "import/manage"
+          ? MAX_IMPORT_REQUEST
+          : MAX_REQUEST,
         AbortSignal.timeout(5000),
       );
     } catch (error) {
@@ -290,7 +304,10 @@ export async function discoveryGateway(
     destination.search = query.toString();
 
     const signal = AbortSignal.timeout(
-      endpoint === "source" ? 30000 : 10000,
+      endpoint === "source" ||
+        endpoint === "import" ||
+        endpoint === "import/manage"
+        ? 30000 : 10000,
     );
 
     const response = await fetch(destination, {

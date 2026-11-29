@@ -11,6 +11,7 @@ from aegis.schemas.discovery import CACHE_TTL
 from aegis.services.job_adapters import safe_link
 from aegis.storage.database import DATABASE_PATH, connect
 from aegis.storage.discovery import SourceNotFound
+from aegis.storage.provider_throttle import PROVIDER_INTERVALS
 
 
 WARNING_RULES = (
@@ -67,7 +68,17 @@ def listing_indicators(job):
                 "The cached listing has no job description.",
         })
 
-    if job.get("stale"):
+    if job.get("provider") == "manual":
+        warnings.append({
+            "code": "manual_import",
+            "severity": "information",
+            "message":
+                "User-provided job information. "
+                "Employer identity and posting availability "
+                "have not been independently verified.",
+        })
+
+    elif job.get("stale"):
         warnings.append({
             "code": "stale_listing",
             "severity": "information",
@@ -143,13 +154,27 @@ def get_company_intelligence(
         if source is None:
             raise SourceNotFound()
 
+        if (
+            source["provider"] == "manual"
+            or source["provider"] in PROVIDER_INTERVALS
+        ):
+            raise SourceNotFound()
+
         count = c.execute("""
             SELECT COUNT(*)
             FROM job_listings
             WHERE user_id = ?
                 AND source_id = ?
                 AND is_open = 1
-        """, (user_id, source_id)).fetchone()[0]
+                AND (
+                    ? != 'smartrecruiters'
+                    OR last_seen_at >= ?
+                )
+        """, (
+            user_id, source_id,
+            source["provider"],
+            source["last_success_at"],
+        )).fetchone()[0]
 
         modes = c.execute("""
             SELECT work_mode, COUNT(*) AS count
@@ -157,8 +182,16 @@ def get_company_intelligence(
             WHERE user_id = ?
                 AND source_id = ?
                 AND is_open = 1
+                AND (
+                    ? != 'smartrecruiters'
+                    OR last_seen_at >= ?
+                )
             GROUP BY work_mode
-        """, (user_id, source_id)).fetchall()
+        """, (
+            user_id, source_id,
+            source["provider"],
+            source["last_success_at"],
+        )).fetchall()
 
         departments = c.execute("""
             SELECT department, COUNT(*) AS count
@@ -166,10 +199,18 @@ def get_company_intelligence(
             WHERE user_id = ?
                 AND source_id = ?
                 AND is_open = 1
+                AND (
+                    ? != 'smartrecruiters'
+                    OR last_seen_at >= ?
+                )
             GROUP BY department
             ORDER BY count DESC, department
             LIMIT 10
-        """, (user_id, source_id)).fetchall()
+        """, (
+            user_id, source_id,
+            source["provider"],
+            source["last_success_at"],
+        )).fetchall()
 
     distribution = {
         "remote": 0,

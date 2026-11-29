@@ -33,6 +33,7 @@ import "./AgentWorkflows.css";
 const LABELS: Record<WorkflowType, string> = {
   company_summary: "Company intelligence",
   match_listing: "Job compatibility",
+  refresh_source: "Discovery Agent",
 };
 
 function errorMessage(error: unknown) {
@@ -298,6 +299,11 @@ export default function AgentWorkflows({
               <option value="company_summary">
                 Summarize cached company listings
               </option>
+              {!guest && (
+                <option value="refresh_source">
+                  Discover jobs from a configured source
+                </option>
+              )}
             </select>
           </label>
 
@@ -417,7 +423,9 @@ export default function AgentWorkflows({
                     <Play size={15}/>
                     {detail.status === "running"
                       ? "Check or recover"
-                      : "Execute locally"}
+                      : detail.workflow_type === "refresh_source"
+                        ? "Run Discovery Agent"
+                        : "Execute locally"}
                   </button>
                 )}
 
@@ -459,6 +467,21 @@ export default function AgentWorkflows({
                       {step.error_code.replaceAll("_", " ")}
                     </p>
                   )}
+
+                  {step.capability === "career.refresh_source" &&
+                    step.output && (
+                      <p role="status">
+                        {step.output.result === "success"
+                          ? `Retrieved ${Number(step.output.count ?? 0)} listings.`
+                          : step.output.result === "cached"
+                            ? "Existing job cache is current."
+                            : step.output.result === "cooldown"
+                              ? "Refresh deferred by provider limits."
+                              : step.output.result === "limited"
+                                ? "Retrieval limited. Previous jobs preserved."
+                                : "Retrieval failed. Previous jobs preserved."}
+                      </p>
+                    )}
 
                   {step.output && (
                     <details>

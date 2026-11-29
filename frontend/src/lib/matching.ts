@@ -67,7 +67,7 @@ export type JobIntelligenceResult = {
     stale: boolean;
     unverified_fields: string[];
     limitations: string[];
-  };
+  } | null;
 
   listing_review: {
     indicators: {

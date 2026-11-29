@@ -38,7 +38,7 @@ def test_schema_version(settings_database):
 
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 9
+        ).fetchone()[0] == 10
 
 
 def test_default_settings(settings_database):
@@ -291,6 +291,9 @@ def test_migration_from_version_two_preserves_owner(
 
     with connect(settings_database) as connection:
 
+        connection.execute("DROP TABLE IF EXISTS application_documents")
+        connection.execute("DROP TABLE IF EXISTS job_import_references")
+        connection.execute("DROP TABLE IF EXISTS discovery_provider_throttle")
         connection.execute("DROP TABLE job_application_links")
         connection.execute("DROP TABLE job_listings")
         connection.execute("DROP TABLE job_sources")

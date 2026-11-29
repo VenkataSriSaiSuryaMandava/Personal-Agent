@@ -14,7 +14,13 @@ import {
   requireSession,
 } from "./auth";
 
-type Endpoint = "profile" | "resumes" | "resume" | "download";
+type Endpoint =
+  | "profile"
+  | "resumes"
+  | "resume"
+  | "download"
+  | "application-documents"
+  | "application-document";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -35,6 +41,10 @@ function endpointPath(endpoint: Endpoint) {
       return "/api/v1/career/resume";
     case "download":
       return "/api/v1/career/download";
+    case "application-documents":
+      return "/api/v1/career/application-documents";
+    case "application-document":
+      return "/api/v1/career/application-document";
   }
 }
 
@@ -101,6 +111,8 @@ export async function careerGateway(
     resumes: ["GET", "POST"],
     resume: ["GET", "POST"],
     download: ["GET"],
+    "application-documents": ["GET", "POST"],
+    "application-document": ["GET"],
   };
 
   if (!methods[endpoint].includes(method)) {
@@ -113,6 +125,34 @@ export async function careerGateway(
   const query = new URLSearchParams();
 
   if (
+    method === "GET" &&
+    (
+      endpoint === "application-documents" ||
+      endpoint === "application-document"
+    )
+  ) {
+    const expected = endpoint === "application-document"
+      ? ["application_id", "id"]
+      : ["application_id"];
+
+    if (
+      params.length !== expected.length ||
+      expected.some(key =>
+        params.filter(([name, value]) =>
+          name === key && UUID.test(value)
+        ).length !== 1
+      )
+    ) {
+      return authResponse(
+        { detail: "Invalid document query" }, 422,
+      );
+    }
+
+    for (const [key, value] of params) {
+      query.set(key, value);
+    }
+
+  } else if (
     method === "GET" &&
     (endpoint === "resume" || endpoint === "download")
   ) {
@@ -180,7 +220,12 @@ export async function careerGateway(
 
       try {
         input = await boundedBody(
-          request, upload ? MAX_UPLOAD : MAX_JSON,
+          request,
+          upload
+            ? MAX_UPLOAD
+            : endpoint === "application-documents"
+              ? 1024 * 1024
+              : MAX_JSON,
         );
       } catch {
         return authResponse(
@@ -284,7 +329,50 @@ export async function careerGateway(
       });
     }
 
-    const result = await response.json();
+    let result: unknown;
+
+    if (
+      endpoint === "application-documents" ||
+      endpoint === "application-document"
+    ) {
+      const media = response.headers
+        .get("content-type")
+        ?.split(";")[0].trim().toLowerCase();
+
+      if (media !== "application/json" || !response.body) {
+        return authResponse(
+          { detail: "Invalid document response" }, 503,
+        );
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      let raw = "";
+      let size = 0;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+
+          if (done) break;
+
+          size += value.byteLength;
+
+          if (size > MAX_JSON) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error("Document response too large");
+          }
+
+          raw += decoder.decode(value, { stream: true });
+        }
+
+        result = JSON.parse(raw + decoder.decode());
+      } finally {
+        reader.releaseLock();
+      }
+    } else {
+      result = await response.json();
+    }
 
     if (
       !result || typeof result !== "object" ||
@@ -295,7 +383,7 @@ export async function careerGateway(
       );
     }
 
-    return authResponse(result);
+    return authResponse(result as Record<string, unknown>);
 
   } catch {
     return authResponse(

@@ -121,10 +121,8 @@ export default function WorkspaceInsights({
             </strong>
 
             <p className="muted">
-              Content size measures loaded memory text encoded
-              as JSON. It is not total database size, RAM usage
-              or model context capacity.
               Saved memories are not automatically sent to AI.
+              Storage measurements below are separate from RAM and model context.
             </p>
           </div>
         </section>

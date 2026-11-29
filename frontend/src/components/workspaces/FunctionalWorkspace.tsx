@@ -13,6 +13,7 @@ import {
 import {
   WORKSPACE_CONFIG,
   listRecords,
+  getWorkspaceCounts,
   saveRecord,
   removeRecord,
   type RecordInput,
@@ -26,6 +27,7 @@ import IntegrationPanel from "./IntegrationPanel";
 import WorkspaceInsights from "./WorkspaceInsights";
 import WorkspaceCollection from "./WorkspaceCollection";
 import MemoryDiagnostics from "./MemoryDiagnostics";
+import ApplicationDocuments from "./ApplicationDocuments";
 
 import "./FunctionalWorkspace.css";
 import "./WorkspaceExperience.css";
@@ -71,6 +73,17 @@ function localDate(value: string) {
   return local.toISOString().slice(0, 16);
 }
 
+const editorial: Partial<Record<string, [string, string]>> = {
+  tasks: ["Less clutter.", "More progress."],
+  email: ["Thoughtfully", "connected."],
+  calendar: ["Make time", "for what matters."],
+  research: ["Stay curious.", "Go deeper."],
+  coding: ["Great ideas.", "Better builds."],
+  browser: ["Explore more.", "Stay in control."],
+  memory: ["Personal.", "By design."],
+  approvals: ["Always", "your decision."],
+};
+
 export default function FunctionalWorkspace({
   workspace,
   publicMode,
@@ -110,6 +123,11 @@ export default function FunctionalWorkspace({
   const [deadline, setDeadline] = useState("all");
   const [metricsRevision, setMetricsRevision] = useState(0);
 
+  const [applicationTotals, setApplicationTotals] =
+    useState<Record<string, number> | null>(null);
+
+
+
   const [today, setToday] = useState(currentLocalDay);
 
   useEffect(() => {
@@ -121,6 +139,26 @@ export default function FunctionalWorkspace({
   }, []);
   const [filter, setFilter] = useState("all");
   const [busy, setBusy] = useState(true);
+
+  useEffect(() => {
+    if (workspace !== "jobs" || busy) return;
+
+    let active = true;
+
+    getWorkspaceCounts()
+      .then(summary => {
+        if (active) {
+          setApplicationTotals(summary.statuses.jobs);
+        }
+      })
+      .catch(() => {
+        if (active) setApplicationTotals(null);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [workspace, busy, metricsRevision, refreshVersion]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -359,7 +397,9 @@ export default function FunctionalWorkspace({
     if (busy || operation.current) return;
 
     if (!window.confirm(
-      "Delete this record?",
+      workspace === "jobs"
+        ? "Delete this application and its saved tailored documents? Your master resume will not be deleted."
+        : "Delete this record?",
     )) return;
 
     operation.current = true;
@@ -507,7 +547,7 @@ export default function FunctionalWorkspace({
 
         <div className="wx-page-title">
           <item.icon size={30}/>
-          <h1>{experience.heading}</h1>
+          <h1>{editorial[workspace]?.[0] ?? experience.heading}{editorial[workspace] && <><br/><span className="aegis-editorial-gradient">{editorial[workspace][1]}</span></>}</h1>
         </div>
         <p>{config.description}</p>
       </div>
@@ -554,7 +594,7 @@ export default function FunctionalWorkspace({
       <section className="panel fw-controls wx-toolbar">
         {workspace !== "calendar" && (
         <button
-          className="secondary-button"
+          className="secondary-button fw-primary"
           disabled={busy}
           onClick={newRecord}
         >
@@ -799,7 +839,7 @@ export default function FunctionalWorkspace({
           <h3>{records.length ? "No matching results" : experience.empty}</h3>
           <p>{records.length ? "Try another filter." : experience.hint}</p>
 
-          {!records.length && (
+          {!records.length && workspace === "calendar" && (
             <button
               type="button"
               className="secondary-button"
@@ -811,7 +851,45 @@ export default function FunctionalWorkspace({
         </section>
       )}
 
-      {(workspace === "jobs" || visible.length > 0) && (
+      {workspace === "jobs" && (
+        <nav
+          className="career-stage-board"
+          aria-label="Application stages"
+        >
+          {config.statuses.map(stage => {
+            const count = applicationTotals === null
+              ? null
+              : applicationTotals[stage] ?? 0;
+
+            return (
+              <button
+                type="button"
+                key={stage}
+                aria-pressed={filter === stage}
+                onClick={() => setFilter(
+                  filter === stage ? "all" : stage
+                )}
+              >
+                <span>{formatStatus(stage)}</span>
+                <strong>{busy || count === null ? "—" : count}</strong>
+                <small>
+                  {busy
+                    ? "Loading"
+                    : count === null
+                      ? "Count unavailable"
+                      : count
+                        ? count === 1
+                          ? "Application"
+                          : "Applications"
+                        : "No applications"}
+                </small>
+              </button>
+            );
+          })}
+        </nav>
+      )}
+
+      {((workspace === "jobs" && !busy) || visible.length > 0) && (
       <WorkspaceCollection
         workspace={workspace}
         records={visible}
@@ -947,6 +1025,15 @@ export default function FunctionalWorkspace({
                 {workspace === "memory" ? "Forget" : "Delete"}
               </button>
             </div>
+
+            {workspace === "jobs" && (
+              <ApplicationDocuments
+                key={`${record.id}:${record.revision}`}
+                applicationId={record.id}
+                revision={record.revision}
+                disabled={busy}
+              />
+            )}
           </article>
         )}
       />

@@ -1,5 +1,6 @@
 """Private career discovery endpoints."""
 
+import os
 import sqlite3
 import unicodedata
 
@@ -10,7 +11,10 @@ from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
 from aegis.api import auth
-from aegis.security.request_storage import request_database
+from aegis.security.request_storage import (
+    request_database,
+    public_runtime,
+)
 from aegis.api.auth import deny
 
 from aegis.api.conversation_history import (
@@ -33,6 +37,7 @@ from aegis.schemas.discovery import (
     SaveJobInput,
 )
 
+from aegis.schemas.discovery import JobImportInput
 from aegis.services.job_fetcher import SourceFetchBusy
 from aegis.services.job_refresh import (
     DiscoveryStopped,
@@ -40,6 +45,12 @@ from aegis.services.job_refresh import (
 )
 from aegis.services.career_intelligence import analyze_job
 from aegis.storage import discovery as storage
+from aegis.storage.provider_throttle import PROVIDER_INTERVALS
+from aegis.services.job_provider_registry import (
+    PROVIDERS,
+    resolve_provider,
+)
+from aegis.services.job_source_catalog import list_catalog
 
 
 router = APIRouter(
@@ -48,7 +59,26 @@ router = APIRouter(
 )
 
 BODY_LIMIT = 8192
+IMPORT_BODY_LIMIT = 256 * 1024
+IMPORT_SLOT = BoundedSemaphore(1)
 MATCH_SLOT = BoundedSemaphore(1)
+
+
+def require_provider_access(provider):
+    if provider in PROVIDER_INTERVALS and (
+        public_runtime()
+        or os.getenv("AEGIS_PUBLIC_DEMO") == "1"
+    ):
+        deny(403, "Source unavailable in Guest mode")
+
+
+def require_configurable_provider(provider):
+    require_provider_access(provider)
+
+    try:
+        resolve_provider(provider)
+    except ValueError:
+        deny(422, "Provider currently unavailable")
 
 
 def execute(operation, *args, **kwargs):
@@ -66,7 +96,7 @@ def execute(operation, *args, **kwargs):
         deny(409, "Source changed or limit reached")
 
     except DiscoveryStopped:
-        deny(403, "Emergency stop is active")
+        deny(403, "Discovery operation denied")
 
     except SourceFetchBusy:
         deny(429, "Job refresh busy")
@@ -88,11 +118,28 @@ def sources(
 ):
     no_query(request)
 
+    guest = (
+        public_runtime()
+        or os.getenv("AEGIS_PUBLIC_DEMO") == "1"
+    )
+
+    available = [
+        identifier
+        for identifier, provider in PROVIDERS.items()
+        if provider.enabled
+        and not (
+            guest and identifier in PROVIDER_INTERVALS
+        )
+    ]
+
     return respond({
         "sources": execute(
             storage.list_sources,
             user_id,
         ),
+        "catalog": list_catalog(),
+        "available_providers": available,
+        "marketplace_access": not guest,
     })
 
 
@@ -112,6 +159,8 @@ async def create_source(
     await run_in_threadpool(
         reauthorize, request, user_id,
     )
+
+    require_configurable_provider(payload.provider)
 
     return respond(await run_in_threadpool(
         execute,
@@ -151,6 +200,10 @@ async def source_action(
     )
 
     if payload.action == "update":
+        require_configurable_provider(
+            payload.source.provider
+        )
+
         return respond(await run_in_threadpool(
             execute,
             storage.update_source,
@@ -176,6 +229,8 @@ async def source_action(
             identifier,
         )
 
+        require_configurable_provider(row["provider"])
+
         if row["revision"] != payload.expected_revision:
             deny(409, "Source changed")
 
@@ -186,6 +241,10 @@ async def source_action(
             user_id,
             identifier,
             force=payload.force,
+            owner_authorized=(
+                not public_runtime()
+                and os.getenv("AEGIS_PUBLIC_DEMO") != "1"
+            ),
             expected_revision=payload.expected_revision,
             before_write=lambda: reauthorize(
                 request, user_id,
@@ -248,7 +307,8 @@ def jobs(
         deny(422, "Invalid search")
 
     if provider not in (
-        None, "greenhouse", "lever", "ashby",
+        None, "greenhouse", "lever", "ashby", "smartrecruiters",
+        "jobicy", "remoteok", "wwr", "manual",
     ):
         deny(422, "Invalid provider")
 
@@ -348,3 +408,143 @@ def job_match(
 
     finally:
         MATCH_SLOT.release()
+
+
+@router.post("/import")
+async def import_job(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.services.job_import import (
+        create_manual_job,
+        remember_import_reference,
+        resolve_cached_job,
+        retrieve_import_job,
+        validate_manual_reference,
+    )
+
+    no_query(request)
+
+    payload = await read_payload(
+        request,
+        JobImportInput,
+        IMPORT_BODY_LIMIT,
+    )
+
+    if payload.action == "manual":
+        if (
+            payload.manual is None
+            or payload.manual.original_url
+                != payload.original_url
+        ):
+            deny(422, "Invalid manual import")
+
+    elif payload.manual is not None:
+        deny(422, "Unexpected manual import data")
+
+    def operation():
+        reauthorize(request, user_id)
+
+        if not IMPORT_SLOT.acquire(blocking=False):
+            deny(429, "Job import busy")
+
+        try:
+            try:
+                validate_manual_reference(
+                    payload.original_url
+                )
+            except ValueError:
+                deny(422, "Invalid job reference")
+
+            if payload.action == "resolve":
+                result = execute(
+                    resolve_cached_job,
+                    user_id,
+                    payload.original_url,
+                )
+
+            elif payload.action == "retrieve":
+                result = execute(
+                    retrieve_import_job,
+                    user_id,
+                    payload.original_url,
+                    check_session=lambda: reauthorize(
+                        request, user_id,
+                    ),
+                )
+
+            else:
+                reauthorize(request, user_id)
+
+                result = execute(
+                    create_manual_job,
+                    user_id,
+                    payload.manual,
+                )
+
+            reauthorize(request, user_id)
+
+            if (
+                payload.action != "manual"
+                and result.get("job") is not None
+            ):
+                result["job"] = execute(
+                    remember_import_reference,
+                    user_id,
+                    result["job"]["id"],
+                    payload.original_url,
+                )
+
+            reauthorize(request, user_id)
+
+            return result
+
+        finally:
+            IMPORT_SLOT.release()
+
+    return respond(
+        await run_in_threadpool(operation)
+    )
+
+
+@router.post("/import/manage")
+async def manage_import(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.schemas.discovery import ManualJobAction
+    from aegis.services.job_import import manage_manual_job
+
+    no_query(request)
+
+    payload = await read_payload(
+        request,
+        ManualJobAction,
+        IMPORT_BODY_LIMIT,
+    )
+
+    valid_id(payload.id)
+
+    def operation():
+        reauthorize(request, user_id)
+
+        if not IMPORT_SLOT.acquire(blocking=False):
+            deny(429, "Job import busy")
+
+        try:
+            result = execute(
+                manage_manual_job,
+                user_id,
+                payload,
+            )
+
+            reauthorize(request, user_id)
+
+            return result
+
+        finally:
+            IMPORT_SLOT.release()
+
+    return respond(
+        await run_in_threadpool(operation)
+    )

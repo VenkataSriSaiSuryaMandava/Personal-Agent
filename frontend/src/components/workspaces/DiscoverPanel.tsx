@@ -9,7 +9,6 @@ import {
 import {
   Search,
   Building2,
-  Bookmark,
   ExternalLink,
   RefreshCw,
   MapPin,
@@ -19,15 +18,12 @@ import {
 
 import {
   listSources,
-  createSource,
-  updateSource,
-  deleteSource,
   refreshSource,
   listJobs,
   getJob,
   saveJob,
   safeJobLink,
-  type Provider,
+  type ListingProvider,
   type RefreshReason,
   type Freshness,
   type JobSource,
@@ -35,19 +31,28 @@ import {
   type JobDetail,
 } from "@/lib/discovery";
 
-import {
-  EMPLOYERS,
-  recognizeBoard,
-} from "@/lib/employer-directory";
-
 import JobIntelligence from "./JobIntelligence";
+import CareerMatchWorkflow from "./CareerMatchWorkflow";
+
+import {
+  createWorkflow,
+  executeWorkflow,
+  type WorkflowDetail,
+} from "@/lib/workflows";
+import JobImportPanel from "./JobImportPanel";
+import ManualJobManager from "./ManualJobManager";
 
 import "./DiscoverPanel.css";
 
-const PROVIDERS: Record<Provider, string> = {
+const PROVIDERS: Record<ListingProvider, string> = {
   greenhouse: "Greenhouse",
   lever: "Lever",
   ashby: "Ashby",
+  smartrecruiters: "SmartRecruiters",
+  jobicy: "Jobicy",
+  remoteok: "Remote OK",
+  wwr: "We Work Remotely",
+  manual: "Manual import",
 };
 
 const REFRESH_REASONS: Record<RefreshReason, string> = {
@@ -59,13 +64,6 @@ const REFRESH_REASONS: Record<RefreshReason, string> = {
     "Board exceeds 1,000 listings. Previous jobs preserved.",
   cache_limit:
     "Local job storage limit reached. Previous jobs preserved.",
-};
-
-const SOURCE_STATUS: Record<JobSource["last_result"], string> = {
-  never: "Not fetched",
-  success: "Updated",
-  failed: "Refresh failed",
-  limited: "Storage or board limit reached",
 };
 
 function dateLabel(value: number | null) {
@@ -94,12 +92,36 @@ function externalSearch(
 
 export default function DiscoverPanel({
   onSaved,
+  startImport = false,
+  onManageSources,
+  onOpenApplications,
 }: {
   onSaved: () => void;
+  startImport?: boolean;
+  onManageSources: () => void;
+  onOpenApplications: () => void;
 }) {
   const [sources, setSources] = useState<JobSource[]>([]);
   const [jobs, setJobs] = useState<JobListing[]>([]);
   const [selected, setSelected] = useState<JobDetail | null>(null);
+
+  const [importAssessment, setImportAssessment] =
+    useState<WorkflowDetail | null>(null);
+
+  const [showImport, setShowImport] = useState(startImport);
+
+  const importDialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = importDialog.current;
+    if (!dialog) return;
+
+    if (showImport && !dialog.open) {
+      dialog.showModal();
+    } else if (!showImport && dialog.open) {
+      dialog.close();
+    }
+  }, [showImport]);
 
   const [search, setSearch] = useState("");
   const [location, setLocation] = useState("");
@@ -107,26 +129,25 @@ export default function DiscoverPanel({
   const [appliedLocation, setAppliedLocation] = useState("");
   const [appliedFreshness, setAppliedFreshness] =
     useState<Freshness>("all");
-  const [provider, setProvider] = useState<Provider | "">("");
+  const [provider, setProvider] = useState<ListingProvider | "">("");
 
   const [appliedSearch, setAppliedSearch] = useState("");
   const [appliedProvider, setAppliedProvider] =
-    useState<Provider | "">("");
+    useState<ListingProvider | "">("");
 
   const [nextOffset, setNextOffset] =
     useState<number | null>(null);
-
-  const [manage, setManage] = useState(false);
-  const [company, setCompany] = useState("");
-  const [board, setBoard] = useState("");
-  const [fetchOnAdd, setFetchOnAdd] = useState(true);
-  const [sourceProvider, setSourceProvider] =
-    useState<Provider>("greenhouse");
 
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [progress, setProgress] = useState("");
+
+  const detailPane = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    detailPane.current?.scrollTo({ top: 0 });
+  }, [selected?.id]);
 
   const mounted = useRef(false);
   const operation = useRef(false);
@@ -145,7 +166,6 @@ export default function DiscoverPanel({
       setSources(sourceData);
       setJobs(page.jobs);
       setNextOffset(page.next_offset);
-      setManage(sourceData.length === 0);
     }).catch(failure => {
       if (active) {
         setError(
@@ -310,6 +330,8 @@ export default function DiscoverPanel({
 
     if (!mounted.current) return;
 
+    onSaved();
+
     setJobs(previous => previous.map(item =>
       item.id === job.id
         ? {
@@ -328,13 +350,44 @@ export default function DiscoverPanel({
         : previous,
     );
 
-    onSaved();
+    const message = result.created
+      ? "Job saved to Applications."
+      : "Job already exists in Applications.";
 
-    setNotice(
-      result.created
-        ? "Job saved to Applications."
-        : "Job already exists in Applications.",
-    );
+    setNotice(message);
+
+    try {
+      const detail = await getJob(job.id);
+
+      if (!mounted.current) return;
+
+      const associated = new Set(
+        (detail.related_sources ?? [])
+          .filter(source => source.saved && source.listing_id)
+          .map(source => source.listing_id),
+      );
+
+      associated.add(job.id);
+
+      setJobs(previous => previous.map(item =>
+        associated.has(item.id)
+          ? {
+              ...item,
+              application_id: result.application_id,
+            }
+          : item,
+      ));
+
+      setSelected(previous =>
+        previous?.id === job.id
+          ? detail
+          : previous,
+      );
+    } catch {
+      if (mounted.current) {
+        setNotice(message + " Refresh to update source details.");
+      }
+    }
   }
 
   const enabledCount = sources.filter(
@@ -352,22 +405,136 @@ export default function DiscoverPanel({
         <div className="career-panel-heading">
           <h2>Discover opportunities</h2>
           <p className="muted">
-            Search configured employer boards. Results are cached
+            Search configured job sources. Results are cached
             locally and do not cover the entire job market.
           </p>
         </div>
 
-        <button
-          className="secondary-button"
-          onClick={() => setManage(value => !value)}
-          aria-expanded={manage}
-        >
-          <Settings2 size={16}/>
-          Manage sources
-        </button>
+        <div className="job-import-actions">
+          <button
+            type="button"
+            className="secondary-button fw-primary"
+            disabled={busy}
+            aria-expanded={showImport}
+            aria-controls="career-job-import"
+            onClick={() => setShowImport(value => !value)}
+          >
+            {showImport ? "Close import" : "+ Add job URL"}
+          </button>
+
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            onClick={onManageSources}
+          >
+            <Settings2 size={16}/>
+            Manage sources
+          </button>
+        </div>
       </div>
 
-      <div className="career-metrics discover-metrics">
+      <dialog
+        ref={importDialog}
+        className="career-import-dialog"
+        aria-labelledby="job-import-heading"
+        onCancel={event => {
+          event.preventDefault();
+          if (!busy) setShowImport(false);
+        }}
+      >
+        <div className="career-import-dialog-top">
+          <span>NEW OPPORTUNITY</span>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={busy}
+            onClick={() => setShowImport(false)}
+          >
+            Close
+          </button>
+        </div>
+
+      {showImport && (
+        <JobImportPanel
+          disabled={busy}
+          onManageSources={onManageSources}
+          runOperation={perform}
+          onImported={async (job, created) => {
+            if (!mounted.current) return;
+
+            setSearch("");
+            setProvider("");
+            setLocation("");
+            setFreshness("all");
+
+            await loadJobs("", "", 0, "", "all");
+
+            if (!mounted.current) return;
+
+            setSelected(job);
+            setShowImport(false);
+
+            setImportAssessment(null);
+
+            const message = created
+              ? "Job imported."
+              : "Existing opportunity opened. No duplicate created.";
+
+            setNotice(message + " Analyzing compatibility…");
+
+            try {
+              const assessment = await createWorkflow(
+                "match_listing",
+                job.id,
+                crypto.randomUUID(),
+              );
+
+              if (
+                assessment.target_id !== job.id ||
+                assessment.workflow_type !== "match_listing"
+              ) {
+                throw new Error("Unexpected assessment target.");
+              }
+
+              const result = await executeWorkflow(
+                assessment.id,
+              );
+
+              if (
+                result.target_id !== job.id ||
+                result.workflow_type !== "match_listing"
+              ) {
+                throw new Error("Unexpected assessment target.");
+              }
+
+              if (!mounted.current) return;
+
+              setImportAssessment(result);
+
+              setNotice(
+                message + (
+                  result.status === "completed"
+                    ? " Compatibility assessment completed."
+                    : " Review the recorded assessment status."
+                )
+              );
+            } catch {
+              if (!mounted.current) return;
+
+              setNotice(
+                message +
+                " Automatic assessment unavailable. " +
+                "Run or recover it from Compatibility."
+              );
+            }
+          }}
+        />
+      )}
+
+      </dialog>
+
+      <div className="career-metrics discover-metrics career-compact-metrics">
         <div className="career-metric">
           <span>Loaded opportunities</span>
           <strong>{jobs.length}</strong>
@@ -400,223 +567,8 @@ export default function DiscoverPanel({
         <p role="status" className="muted">{progress}</p>
       )}
 
-      {manage && (
-        <section className="career-group discover-sources">
-          <h3 className="career-group-heading">
-            <Building2 size={18}/>
-            Employer job boards
-          </h3>
-
-          <p className="muted">
-            Choose a verified employer or enter a supported
-            career board URL. Only configured employers are searched.
-          </p>
-
-          <form onSubmit={event => {
-            event.preventDefault();
-
-            void perform(async () => {
-              const recognized = recognizeBoard(
-                board, sourceProvider,
-              );
-
-              const created = await createSource({
-                provider: recognized.provider,
-                board: recognized.board,
-                company: company.trim(),
-                enabled: true,
-              });
-
-              if (!mounted.current) return;
-
-              setBoard("");
-              setCompany("");
-
-              await reload();
-
-              if (!mounted.current) return;
-
-              if (fetchOnAdd) {
-                await refreshBoards([created], false);
-              } else {
-                setNotice("Employer board added. Refresh to retrieve jobs.");
-              }
-            });
-          }}>
-            <fieldset
-              disabled={busy}
-              className="career-fields discover-source-fields"
-            >
-              <label className="career-wide">
-                Verified employers
-                <select
-                  value=""
-                  onChange={event => {
-                    const employer = EMPLOYERS.find(
-                      item => item.company === event.target.value,
-                    );
-
-                    if (!employer) return;
-
-                    setCompany(employer.company);
-                    setBoard(employer.board);
-                    setSourceProvider(employer.provider);
-                  }}
-                >
-                  <option value="">Choose an employer</option>
-                  {EMPLOYERS.map(employer => (
-                    <option
-                      key={employer.company}
-                      value={employer.company}
-                      disabled={sources.some(source =>
-                        source.provider === employer.provider &&
-                        source.board === employer.board
-                      )}
-                    >
-                      {employer.company} · {PROVIDERS[employer.provider]}
-                      {sources.some(source =>
-                        source.provider === employer.provider &&
-                        source.board === employer.board
-                      ) ? " (already added)" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label>
-                Provider
-                <select
-                  value={sourceProvider}
-                  onChange={event => setSourceProvider(
-                    event.target.value as Provider,
-                  )}
-                >
-                  {Object.entries(PROVIDERS)
-                    .map(([key, value]) => (
-                      <option key={key} value={key}>
-                        {value}
-                      </option>
-                    ))}
-                </select>
-              </label>
-
-              <label>
-                Company name
-                <input
-                  required
-                  maxLength={160}
-                  value={company}
-                  onChange={event => setCompany(event.target.value)}
-                />
-              </label>
-
-              <label>
-                Board identifier or career URL
-                <input
-                  required
-                  maxLength={2000}
-                  placeholder="company-name or https://jobs.lever.co/company"
-                  value={board}
-                  onChange={event => setBoard(event.target.value)}
-                />
-              </label>
-
-              <label className="career-wide discover-fetch-option">
-                <input
-                  type="checkbox"
-                  checked={fetchOnAdd}
-                  onChange={event => setFetchOnAdd(event.target.checked)}
-                />
-                Fetch public jobs immediately after adding
-              </label>
-
-              <div className="career-wide fw-actions">
-                <button
-                  type="submit"
-                  className="secondary-button fw-primary"
-                  disabled={
-                    sources.length >= 100 ||
-                    !company.trim() ||
-                    !board.trim()
-                  }
-                >
-                  {fetchOnAdd ? "Add and fetch jobs" : "Add employer board"}
-                </button>
-              </div>
-            </fieldset>
-          </form>
-
-          <div className="discover-source-list">
-            {sources.map(source => (
-              <article
-                className="discover-source"
-                key={source.id}
-              >
-                <div>
-                  <strong>{source.company}</strong>
-                  <p className="muted">
-                    {PROVIDERS[source.provider]} · {source.board}
-                  </p>
-                  <p className="muted">
-                    {source.enabled ? "Enabled" : "Disabled"}
-                    {" · "}
-                    {SOURCE_STATUS[source.last_result]}
-                    {" · Last success: "}
-                    {dateLabel(source.last_success_at)}
-                  </p>
-                </div>
-
-                <div className="fw-actions">
-                  <button
-                    className="secondary-button"
-                    disabled={busy || !source.enabled}
-                    onClick={() => void perform(
-                      () => refreshBoards([source], true),
-                    )}
-                  >
-                    Refresh
-                  </button>
-
-                  <button
-                    className="secondary-button"
-                    disabled={busy}
-                    onClick={() => void perform(async () => {
-                      await updateSource(source, {
-                        provider: source.provider,
-                        board: source.board,
-                        company: source.company,
-                        enabled: !source.enabled,
-                      });
-
-                      await reload();
-                    })}
-                  >
-                    {source.enabled ? "Disable" : "Enable"}
-                  </button>
-
-                  <button
-                    className="secondary-button fw-delete"
-                    disabled={busy}
-                    onClick={() => {
-                      if (!window.confirm(
-                        "Remove this employer board and cached listings? Saved applications will remain.",
-                      )) return;
-
-                      void perform(async () => {
-                        await deleteSource(source);
-                        await reload();
-                      });
-                    }}
-                  >
-                    Remove
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        </section>
-      )}
-
+      <details className="career-filter-box" open>
+        <summary>Search and filters</summary>
       <form
         className="discover-search"
         onSubmit={event => {
@@ -644,12 +596,16 @@ export default function DiscoverPanel({
           <select
             value={provider}
             onChange={event => setProvider(
-              event.target.value as Provider | "",
+              event.target.value as ListingProvider | "",
             )}
           >
             <option value="">All sources</option>
 
-            {Object.entries(PROVIDERS)
+            {Object.entries(PROVIDERS).filter(
+              ([key]) =>
+                !["jobicy", "remoteok", "wwr"].includes(key) ||
+                sources.some(source => source.provider === key),
+            )
               .map(([key, value]) => (
                 <option key={key} value={key}>
                   {value}
@@ -663,7 +619,7 @@ export default function DiscoverPanel({
           <input
             value={location}
             maxLength={200}
-            placeholder="City, region or remote"
+            placeholder="City, region or country"
             onChange={event => setLocation(event.target.value)}
           />
         </label>
@@ -678,7 +634,7 @@ export default function DiscoverPanel({
           >
             <option value="all">Any time</option>
             <option value="fresh">Within 6 hours</option>
-            <option value="stale">Older than 6 hours</option>
+            <option value="stale">Needs refresh</option>
           </select>
         </label>
 
@@ -707,6 +663,7 @@ export default function DiscoverPanel({
           Clear filters
         </button>
       </form>
+      </details>
 
       <div className="discover-toolbar">
         <button
@@ -745,12 +702,26 @@ export default function DiscoverPanel({
           <h3>
             {enabledCount
               ? "No matching opportunities"
-              : "Configure an employer board"}
+              : "Configure a job source"}
           </h3>
           <p className="muted">
             {enabledCount
               ? "Refresh your sources or adjust the search."
-              : "Add and refresh a public employer board to discover jobs."}
+              : "Open Job Sources to add and refresh a supported source."}
+          </p>
+        </div>
+      )}
+
+      <div className="career-discovery-split">
+
+      <div className="career-detail-pane" ref={detailPane}>
+      {!selected && (
+        <div className="career-selection-empty">
+          <BriefcaseBusiness size={32}/>
+          <h3>Select an opportunity</h3>
+          <p className="muted">
+            Choose a job to review its description,
+            compatibility and application actions.
           </p>
         </div>
       )}
@@ -761,6 +732,43 @@ export default function DiscoverPanel({
             <div>
               <h3>{selected.title}</h3>
               <p className="muted">{selected.company}</p>
+              <p className="muted">
+                Source: {PROVIDERS[selected.provider]}
+              </p>
+
+              {selected.provider === "manual" && (
+                <>
+                  <p className="muted">
+                    User-provided information.
+                    Posting availability is not verified.
+                  </p>
+                  <p style={{ overflowWrap: "anywhere" }}>
+                    Original reference: {selected.posting_url}
+                  </p>
+                </>
+              )}
+              {safeJobLink(
+                selected.posting_url,
+                selected.provider,
+                selected.board,
+                selected.external_id,
+              ) && (
+                <a
+                  className="secondary-button"
+                  href={safeJobLink(
+                    selected.posting_url,
+                    selected.provider,
+                    selected.board,
+                    selected.external_id,
+                  ) ?? undefined}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  referrerPolicy="no-referrer"
+                >
+                  View on {PROVIDERS[selected.provider]}
+                  <ExternalLink size={15}/>
+                </a>
+              )}
             </div>
 
             <button
@@ -771,16 +779,7 @@ export default function DiscoverPanel({
             </button>
           </div>
 
-          <JobIntelligence
-            key={`${selected.id}:${selected.last_seen_at}`}
-            job={selected}
-            disabled={busy}
-          />
-
-          <p className="discover-description">
-            {selected.description || "No description supplied."}
-          </p>
-
+          <div className="career-primary-actions">
           <button
             className="secondary-button fw-primary"
             disabled={busy || !!selected.application_id}
@@ -792,27 +791,311 @@ export default function DiscoverPanel({
               ? "Saved to Applications"
               : "Save to Applications"}
           </button>
+
+          {selected.application_id && (
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy}
+              onClick={onOpenApplications}
+            >
+              Open Applications
+            </button>
+          )}
+          </div>
+
+          {selected.association_conflict && (
+            <p role="alert">
+              Conflicting saved applications were found for
+              related listings. Existing applications have
+              been preserved. Review them before saving again.
+            </p>
+          )}
+
+          <section className="career-analysis-section">
+            <h3>Compatibility and job analysis</h3>
+            <p className="muted">
+              Compare this opportunity with your profile
+              and active master resume.
+            </p>
+
+          <JobIntelligence
+            key={`${selected.id}:${selected.last_seen_at}`}
+            job={selected}
+            disabled={busy}
+          />
+
+          <CareerMatchWorkflow
+            key={
+              selected.id + ":" +
+              selected.last_seen_at + ":" +
+              (importAssessment?.target_id === selected.id
+                ? importAssessment.id
+                : "manual")
+            }
+            initialAssessment={
+              importAssessment?.target_id === selected.id
+                ? importAssessment
+                : null
+            }
+            listingId={selected.id}
+            disabled={busy}
+            runOperation={perform}
+          />
+          </section>
+
+          {(selected.imported_references ?? []).length > 0 && (
+            <details className="career-group">
+              <summary>
+                Submitted URLs ({selected.imported_references?.length})
+              </summary>
+
+              <p className="muted">
+                Original references submitted by you.
+                These do not establish employer verification
+                or current posting availability.
+              </p>
+
+              {selected.imported_references?.map(reference => (
+                <p
+                  key={reference.original_url}
+                  style={{ overflowWrap: "anywhere" }}
+                >
+                  {reference.original_url}
+                </p>
+              ))}
+
+              {selected.imported_references_truncated && (
+                <p className="muted">
+                  Additional submitted references are not shown.
+                </p>
+              )}
+            </details>
+          )}
+
+          {(selected.related_sources ?? []).length > 0 && (
+            <details className="career-group">
+              <summary>
+                Source provenance (
+                {selected.related_sources?.length})
+              </summary>
+
+              <p className="muted">
+                Original posting references and saved source
+                associations. A saved link does not confirm
+                that the posting is still open.
+              </p>
+
+              {(selected.related_sources ?? []).map(source => {
+                const link = safeJobLink(
+                  source.posting_url,
+                  source.provider,
+                  source.board,
+                  source.external_id,
+                );
+
+                const savedLink = safeJobLink(
+                  source.saved_posting_url ?? "",
+                  source.provider,
+                  source.board,
+                  source.external_id,
+                );
+
+                return (
+                  <div
+                    className="discover-heading"
+                    key={`${source.provider}:${source.board}:${source.external_id}`}
+                  >
+                    <div>
+                      <strong>{PROVIDERS[source.provider] ?? source.provider}</strong>
+                      <p className="muted">
+                        {source.board}
+                        {source.saved ? " · Saved association" : ""}
+                        {source.last_seen_at === null
+                          ? " · Historical source"
+                          : ""}
+                      </p>
+                      {!link && (
+                        <p
+                          className="muted"
+                          style={{ overflowWrap: "anywhere" }}
+                        >
+                          {source.provider === "manual"
+                            ? source.posting_url ||
+                              source.saved_posting_url ||
+                              "Original URL unavailable"
+                            : "Original URL unavailable"}
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      {source.listing_id &&
+                        source.listing_id !== selected.id && (
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busy}
+                            onClick={() => {
+                              const id = source.listing_id;
+                              if (!id) return;
+
+                              void perform(async () => {
+                                const detail = await getJob(id);
+
+                                if (mounted.current) {
+                                  setSelected(detail);
+                                }
+                              });
+                            }}
+                          >
+                            Open related listing
+                          </button>
+                        )}
+
+                      {link && (
+                        <a
+                          className="secondary-button"
+                          href={link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          referrerPolicy="no-referrer"
+                        >
+                          Original posting
+                          <ExternalLink size={14}/>
+                        </a>
+                      )}
+
+                      {savedLink && savedLink !== link && (
+                        <a
+                          className="secondary-button"
+                          href={savedLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          referrerPolicy="no-referrer"
+                        >
+                          Previously saved posting
+                          <ExternalLink size={14}/>
+                        </a>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {selected.related_sources_truncated && (
+                <p className="muted">
+                  Additional source references are not shown.
+                </p>
+              )}
+            </details>
+          )}
+
+          {selected.provider === "manual" && (
+            <ManualJobManager
+              key={`${selected.id}:${selected.edit_token}`}
+              job={selected}
+              disabled={busy}
+              runOperation={perform}
+              onUpdated={async job => {
+                if (!mounted.current) return;
+
+                setSelected(job);
+
+                try {
+                  await loadJobs();
+
+                  if (!mounted.current) return;
+
+                  setSelected(job);
+                  setNotice("Manual job details updated.");
+                } catch {
+                  if (!mounted.current) return;
+
+                  setSelected(job);
+                  setNotice(
+                    "Job updated. Refresh the results list.",
+                  );
+                }
+              }}
+              onDeleted={async () => {
+                if (!mounted.current) return;
+
+                setSelected(null);
+
+                try {
+                  await loadJobs();
+
+                  if (!mounted.current) return;
+
+                  setNotice(
+                    "Imported listing removed. Saved applications retained.",
+                  );
+                } catch {
+                  if (!mounted.current) return;
+
+                  setNotice(
+                    "Listing removed. Refresh the results list.",
+                  );
+                }
+              }}
+            />
+          )}
+
+
+
+          <section className="career-description-section">
+            <h3>Job description</h3>
+          <p className="discover-description">
+            {selected.description || "No description supplied."}
+          </p>
+          </section>
+
+
+
+
+
         </section>
       )}
 
+      </div>
+
+      <div className="career-result-pane">
+        <div className="career-result-heading">
+          <strong>Opportunities</strong>
+          <span className="muted">{jobs.length} loaded</span>
+        </div>
+
       <div className="discover-results">
         {jobs.map(job => {
-          const link = safeJobLink(
-            job.apply_url || job.posting_url,
-            job.provider,
-            job.board,
-            job.external_id,
-          );
 
           return (
-            <article className="discover-job" key={job.id}>
+            <article
+              className={`discover-job ${
+                selected?.id === job.id ? "career-job-selected" : ""
+              }`}
+              key={job.id}
+            >
               <div className="discover-job-heading">
                 <div className="discover-job-icon">
                   <Building2 size={24}/>
                 </div>
 
                 <div className="discover-job-title">
-                  <h3>{job.title}</h3>
+                  <h3>
+                    <button
+                      type="button"
+                      className="career-job-select"
+                      aria-pressed={selected?.id === job.id}
+                      disabled={busy}
+                      onClick={() => void perform(async () => {
+                        const detail = await getJob(job.id);
+                        if (mounted.current) setSelected(detail);
+                      })}
+                    >
+                      {job.title}
+                    </button>
+                  </h3>
                   <p>{job.company}</p>
 
                   <p className="muted discover-location">
@@ -824,7 +1107,9 @@ export default function DiscoverPanel({
 
               <div className="discover-tags">
                 <span className="discover-tag">
-                  {PROVIDERS[job.provider]}
+                  {["jobicy", "remoteok", "wwr"].includes(job.provider)
+                    ? `Source: ${PROVIDERS[job.provider]}`
+                    : PROVIDERS[job.provider]}
                 </span>
 
                 <span className="discover-tag">
@@ -832,6 +1117,12 @@ export default function DiscoverPanel({
                     ? "Work arrangement unknown"
                     : job.work_mode}
                 </span>
+
+                {(job.matching_source_count ?? 0) > 1 && (
+                  <span className="discover-tag">
+                    {job.matching_source_count} matching source records
+                  </span>
+                )}
 
                 {job.employment_type && (
                   <span className="discover-tag">
@@ -862,43 +1153,6 @@ export default function DiscoverPanel({
                 Last seen: {dateLabel(job.last_seen_at)}
               </p>
 
-              <div className="fw-actions">
-                <button
-                  className="secondary-button"
-                  disabled={busy}
-                  onClick={() => void perform(async () => {
-                    const detail = await getJob(job.id);
-
-                    if (mounted.current) setSelected(detail);
-                  })}
-                >
-                  View details
-                </button>
-
-                <button
-                  className="secondary-button"
-                  disabled={busy || !!job.application_id}
-                  onClick={() => void perform(
-                    () => saveOpportunity(job),
-                  )}
-                >
-                  <Bookmark size={16}/>
-                  {job.application_id ? "Saved" : "Save job"}
-                </button>
-
-                {link && (
-                  <a
-                    className="secondary-button fw-primary"
-                    href={link}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    referrerPolicy="no-referrer"
-                  >
-                    View opportunity
-                    <ExternalLink size={15}/>
-                  </a>
-                )}
-              </div>
             </article>
           );
         })}
@@ -920,8 +1174,11 @@ export default function DiscoverPanel({
         </button>
       )}
 
-      <section className="career-group">
-        <h3>Search additional job platforms</h3>
+      </div>
+      </div>
+
+      <details className="career-external-platforms">
+        <summary>Search additional job platforms</summary>
 
         <p className="muted">
           Opens external searches. Aegis does not scrape these
@@ -949,7 +1206,7 @@ export default function DiscoverPanel({
             Indeed <ExternalLink size={15}/>
           </a>
         </div>
-      </section>
+      </details>
     </section>
   );
 }

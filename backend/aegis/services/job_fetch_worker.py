@@ -10,25 +10,38 @@ from urllib.parse import urlsplit
 from aegis.schemas.discovery import (
     JobSourceInput,
     MAX_RESPONSE_BYTES,
+    MAX_LISTINGS_PER_SOURCE,
     REQUEST_TIMEOUT,
 )
 
 from aegis.services.job_sources import source_endpoint
+from aegis.services.job_provider_registry import (
+    enabled_transport_hosts,
+)
 
 
 class TransportRejected(Exception):
     pass
 
 
-ALLOWED_HOSTS = frozenset({
-    "boards-api.greenhouse.io",
-    "api.lever.co",
-    "api.ashbyhq.com",
-})
+ALLOWED_HOSTS = enabled_transport_hosts()
 
 
-def download(source):
-    endpoint = urlsplit(source_endpoint(source))
+def download_page(
+    source, *, offset=0, byte_limit=None,
+):
+    if byte_limit is None:
+        byte_limit = MAX_RESPONSE_BYTES
+
+    if (
+        type(byte_limit) is not int
+        or not 1 <= byte_limit <= MAX_RESPONSE_BYTES
+    ):
+        raise TransportRejected()
+
+    endpoint = urlsplit(
+        source_endpoint(source, offset=offset)
+    )
 
     if (
         endpoint.scheme != "https"
@@ -55,7 +68,11 @@ def download(source):
             "GET",
             target,
             headers={
-                "Accept": "application/json",
+                "Accept": (
+                    "application/rss+xml, application/xml, text/xml"
+                    if source.provider == "wwr"
+                    else "application/json"
+                ),
                 "Accept-Encoding": "identity",
                 "User-Agent": "AegisAI/JobDiscovery",
                 "Connection": "close",
@@ -79,7 +96,17 @@ def download(source):
             ";", 1,
         )[0].strip().lower()
 
-        if media != "application/json":
+        permitted_media = (
+            {
+                "application/rss+xml",
+                "application/xml",
+                "text/xml",
+            }
+            if source.provider == "wwr"
+            else {"application/json"}
+        )
+
+        if media not in permitted_media:
             raise TransportRejected()
 
         encodings = response.headers.get_all(
@@ -106,7 +133,7 @@ def download(source):
 
             declared = int(lengths[0])
 
-            if not 1 <= declared <= MAX_RESPONSE_BYTES:
+            if not 1 <= declared <= byte_limit:
                 raise TransportRejected()
 
         transfers = response.headers.get_all(
@@ -123,7 +150,7 @@ def download(source):
         body = bytearray()
 
         while True:
-            remaining = MAX_RESPONSE_BYTES - len(body)
+            remaining = byte_limit - len(body)
 
             chunk = response.read(
                 min(65536, remaining + 1)
@@ -134,7 +161,7 @@ def download(source):
 
             body.extend(chunk)
 
-            if len(body) > MAX_RESPONSE_BYTES:
+            if len(body) > byte_limit:
                 raise TransportRejected()
 
         if not body:
@@ -147,6 +174,117 @@ def download(source):
 
     finally:
         connection.close()
+
+
+def collect_smartrecruiters(source):
+    from aegis.services.job_adapters import (
+        unique_object,
+        reject_constant,
+        identifier,
+    )
+
+    rows = []
+    seen = set()
+    expected_total = None
+    remaining = MAX_RESPONSE_BYTES
+
+    # One worker invocation and one overall parent timeout.
+    # Never follow provider-supplied pagination URLs.
+    for _ in range(10):
+        offset = len(rows)
+
+        raw = download_page(
+            source,
+            offset=offset,
+            byte_limit=remaining,
+        )
+
+        remaining -= len(raw)
+
+        page = json.loads(
+            raw.decode("utf-8"),
+            object_pairs_hook=unique_object,
+            parse_constant=reject_constant,
+        )
+
+        if not isinstance(page, dict):
+            raise TransportRejected()
+
+        total = page.get("totalFound")
+        reported_offset = page.get("offset")
+        page_limit = page.get("limit")
+        content = page.get("content")
+
+        if (
+            type(total) is not int
+            or total < 0
+            or type(reported_offset) is not int
+            or reported_offset != offset
+            or type(page_limit) is not int
+            or not 1 <= page_limit <= 100
+            or not isinstance(content, list)
+        ):
+            raise TransportRejected()
+
+        if total > MAX_LISTINGS_PER_SOURCE:
+            # Bounded metadata response lets the existing
+            # normalizer classify the board as limited.
+            return json.dumps({
+                "offset": 0,
+                "totalFound": total,
+                "content": [],
+            }).encode("utf-8")
+
+        if expected_total is None:
+            expected_total = total
+        elif total != expected_total:
+            raise TransportRejected()
+
+        if (
+            offset > total
+            or len(content) != min(
+                page_limit, total - offset
+            )
+        ):
+            raise TransportRejected()
+
+        for item in content:
+            if not isinstance(item, dict):
+                raise TransportRejected()
+
+            key = identifier(item.get("id"))
+
+            if key in seen:
+                raise TransportRejected()
+
+            seen.add(key)
+            rows.append(item)
+
+        if len(rows) == expected_total:
+            result = json.dumps(
+                {
+                    "offset": 0,
+                    "totalFound": expected_total,
+                    "content": rows,
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+
+            if len(result) > MAX_RESPONSE_BYTES:
+                raise TransportRejected()
+
+            return result
+
+    raise TransportRejected()
+
+
+def download(source):
+    if source.provider == "smartrecruiters":
+        return collect_smartrecruiters(source)
+
+    return download_page(source)
 
 
 def main():

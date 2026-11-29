@@ -146,7 +146,9 @@ export default function JobIntelligence({
               <span>Compatibility</span>
               <strong>
                 {result.matching.score === null
-                  ? "More evidence needed"
+                  ? !job.description.trim()
+                    ? "Description unavailable"
+                    : "More evidence needed"
                   : `${result.matching.score}/100`}
               </strong>
             </div>
@@ -156,17 +158,29 @@ export default function JobIntelligence({
               <strong>{result.matching.evidence_coverage}%</strong>
             </div>
 
-            <div className="ji-metric">
-              <span>Cached company listings</span>
-              <strong>{result.company.open_listings}</strong>
-            </div>
+            {result.company && (
+              <div className="ji-metric">
+                <span>Cached company listings</span>
+                <strong>{result.company.open_listings}</strong>
+              </div>
+            )}
           </div>
 
           <p className="muted">
             Compatibility is not a hiring probability.
-            A score requires at least 50% evidence coverage.
+            A score requires a job description and at least
+            50% evidence coverage.
             Unknown information is not a confirmed mismatch.
           </p>
+
+          {!job.description.trim() && (
+            <p className="muted" role="status">
+              This listing contains metadata only.
+              Role and location comparisons remain available.
+              Open the original posting for full requirements.
+              Overall compatibility has not been scored.
+            </p>
+          )}
 
           <p className="muted">
             {result.profile_revision
@@ -274,6 +288,7 @@ export default function JobIntelligence({
             </details>
           )}
 
+          {result.company ? (
           <details className="ji-details">
             <summary>Company intelligence</summary>
 
@@ -345,6 +360,31 @@ export default function JobIntelligence({
               and generic research terms to Google.
             </p>
           </details>
+          ) : (
+            <details className="ji-details">
+              <summary>Employer information</summary>
+              <p><strong>{job.company}</strong></p>
+              <p className="muted">
+                {job.provider === "manual"
+                  ? "Employer information was provided manually and has not been independently verified."
+                  : "Employer identity is reported by the marketplace and has not been independently verified."}
+                {" "}Company-wide vacancy statistics are unavailable.
+              </p>
+              <a
+                className="secondary-button"
+                href={research.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                referrerPolicy="no-referrer"
+              >
+                Research employer
+              </a>
+              <p className="muted">
+                Opening this link sends the employer name
+                and generic research terms to Google.
+              </p>
+            </details>
+          )}
 
           <details
             className="ji-details"
@@ -385,7 +425,7 @@ export default function JobIntelligence({
             <ul>
               {[
                 ...result.matching.limitations,
-                ...result.company.limitations,
+                ...(result.company?.limitations ?? []),
               ].map((item, index) => (
                 <li key={index}>{item}</li>
               ))}

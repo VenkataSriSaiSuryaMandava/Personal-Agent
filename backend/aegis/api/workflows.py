@@ -34,7 +34,7 @@ from aegis.services.agents.execution import (
 )
 from aegis.services.agents.permissions import (
     CapabilityDenied,
-    authorize_local_capability,
+    authorize_workflow_capability,
 )
 from aegis.services.career_intelligence import analyze_job
 from aegis.services.company_intelligence import (
@@ -42,7 +42,18 @@ from aegis.services.company_intelligence import (
 )
 
 from aegis.storage import workflows as storage
-from aegis.storage.discovery import SourceNotFound
+from aegis.storage.discovery import (
+    SourceNotFound,
+    SourceConflict,
+    get_source,
+)
+from aegis.services.job_refresh import (
+    DiscoveryStopped,
+    refresh_source,
+)
+from aegis.services.job_provider_registry import (
+    resolve_provider,
+)
 from aegis.storage.settings import (
     SettingsUnavailable,
     load_settings,
@@ -81,6 +92,53 @@ def match_handler(user_id, parameters, path):
 
     except SourceNotFound:
         raise LookupError("Target unavailable") from None
+
+
+def discovery_handler(
+    user_id, parameters, path, *, check_session,
+):
+    def check_permission():
+        check_session()
+
+        authorize_workflow_capability(
+            "career.refresh_source",
+            emergency_stop=load_settings(path)
+                .settings.emergency_stop,
+            scoped_grant=True,
+        )
+
+    check_permission()
+
+    try:
+        source = get_source(
+            user_id, str(parameters.source_id), path,
+        )
+
+        resolve_provider(source["provider"])
+
+        if (
+            not source["enabled"]
+            or source["revision"] != parameters.expected_revision
+        ):
+            raise LookupError("Source changed")
+
+        return refresh_source(
+            user_id,
+            source["id"],
+            path,
+            force=False,
+            expected_revision=parameters.expected_revision,
+            before_write=check_permission,
+            owner_authorized=True,
+        )
+
+    except (SourceNotFound, SourceConflict, ValueError):
+        raise LookupError("Target unavailable") from None
+
+    except DiscoveryStopped:
+        raise CapabilityDenied(
+            "Discovery operation denied"
+        ) from None
 
 
 HANDLERS = {
@@ -146,7 +204,7 @@ def create_authorized(user_id, payload, path):
         payload.workflow_type
     ]
 
-    authorize_local_capability(
+    authorize_workflow_capability(
         capability,
         emergency_stop=load_settings(path)
             .settings.emergency_stop,
@@ -310,6 +368,22 @@ async def run_workflow(
             deny(429, "Career operation busy")
 
         try:
+            def check_discovery_session():
+                reauthorize(request, user_id)
+
+                current = execute(
+                    storage.get_workflow,
+                    user_id, identifier,
+                )
+
+                if (
+                    current["status"] != "running"
+                    or current["cancellation_requested"]
+                ):
+                    raise CapabilityDenied(
+                        "Discovery execution no longer active"
+                    )
+
             result = execute(
                 execute_workflow,
                 user_id,
@@ -317,7 +391,15 @@ async def run_workflow(
                 reauthorize=lambda: reauthorize(
                     request, user_id,
                 ),
-                handlers=HANDLERS,
+                handlers={
+                    **HANDLERS,
+                    "career.refresh_source":
+                        lambda owner, parameters, path:
+                            discovery_handler(
+                                owner, parameters, path,
+                                check_session=check_discovery_session,
+                            ),
+                },
             )
 
             reauthorize(request, user_id)

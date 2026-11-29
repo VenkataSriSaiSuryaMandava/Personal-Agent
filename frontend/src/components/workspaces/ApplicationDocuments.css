@@ -1,0 +1,66 @@
+.application-documents {
+  border-top: 1px solid currentColor;
+  padding-top: 12px;
+  margin-top: 12px;
+  min-width: 0;
+}
+
+.application-documents summary {
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 12px;
+}
+
+.application-document-group,
+.application-document-preview,
+.application-document-editor {
+  border-top: 1px solid color-mix(
+    in srgb, currentColor 14%, transparent
+  );
+  margin-top: 12px;
+  padding-top: 12px;
+  min-width: 0;
+}
+
+.application-document-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.application-document-row p {
+  margin: 4px 0;
+}
+
+.application-document-preview pre {
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 480px;
+  overflow: auto;
+  padding: 12px;
+  background: color-mix(
+    in srgb, currentColor 5%, transparent
+  );
+  border-radius: 6px;
+}
+
+.application-document-editor label {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+
+.application-document-editor textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+.application-document-editor input,
+.application-document-editor select {
+  width: 100%;
+  min-width: 0;
+}
