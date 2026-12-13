@@ -17,6 +17,17 @@
   min-width: 0;
 }
 
+.job-import-panel .job-import-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.job-import-panel .job-import-consent input {
+  width: auto;
+  margin-top: 3px;
+}
+
 .job-import-panel fieldset {
   border: 0;
   margin: 0;
@@ -50,6 +61,16 @@
 
 .job-import-result {
   overflow-wrap: anywhere;
+}
+
+.job-import-manual {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+
+.job-import-manual > summary {
+  cursor: pointer;
+  font-weight: 600;
 }
 
 @media (max-width: 640px) {

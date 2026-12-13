@@ -177,6 +177,27 @@
   overflow-y: auto;
 }
 
+.discover-posting-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 12px 0;
+  font-size: 13px;
+}
+
+.discover-posting-metadata > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.discover-posting-metadata dt {
+  color: var(--muted);
+}
+
+.discover-posting-metadata dd {
+  margin: 2px 0 0;
+}
+
 @media (max-width: 850px) {
   .discover-metrics,
   .discover-source-fields,

@@ -67,6 +67,8 @@ export type JobProvenance = {
 };
 
 export type JobDetail = JobListing & {
+  intelligence?: PublicJobIntelligence;
+  assessment_description?: string;
   edit_token?: string;
   imported_references_truncated?: boolean;
   imported_references?: {
@@ -77,6 +79,27 @@ export type JobDetail = JobListing & {
   is_open: number;
   related_sources?: JobProvenance[];
   related_sources_truncated?: boolean;
+};
+
+export type PublicJobIntelligence = {
+  format_version?: string;
+  status: string;
+  source_url: string;
+  retrieved_at: number;
+  content_sha256: string;
+  source: Record<string, string | number>;
+  sections: { category: string; start_line: number; end_line: number; text: string }[];
+  authorization_evidence: string[];
+  model: string;
+  usage: Record<string, number>;
+};
+
+export type PublicAnalysisAttempt = {
+  status: string;
+  reason?: string;
+  requests: number;
+  cached?: boolean;
+  usage?: Record<string, number>;
 };
 
 export type JobPage = {
@@ -122,7 +145,7 @@ function revision(source: JobSource) {
 }
 
 type Endpoint =
-  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage";
+  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage" | "resume-discovery";
 
 function endpointPath(endpoint: Endpoint) {
   switch (endpoint) {
@@ -134,6 +157,8 @@ function endpointPath(endpoint: Endpoint) {
       return "/api/agent/career/jobs";
     case "job":
       return "/api/agent/career/job";
+    case "resume-discovery":
+      return "/api/agent/career/resume-discovery";
     case "recommendations":
       return "/api/agent/career/recommendations";
     case "match":
@@ -178,8 +203,9 @@ async function request<T>(
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(
+      endpoint === "import" ? 75000 :
+      endpoint === "resume-discovery" ? 65000 :
       endpoint === "source" ||
-        endpoint === "import" ||
         endpoint === "import/manage" ||
         endpoint === "recommendations"
         ? 40000 : 15000,
@@ -529,6 +555,7 @@ export type JobImportResult = {
   reason?: string;
   refresh_result?: RefreshResult["result"] | null;
   created?: boolean;
+  analysis?: PublicAnalysisAttempt;
   job: JobDetail | null;
 };
 
@@ -536,6 +563,7 @@ export function importJob(
   originalUrl: string,
   action: "resolve" | "retrieve" | "manual",
   manual?: ManualJobInput,
+  analyzePublic = false,
 ) {
   return request<JobImportResult>(
     "import",
@@ -544,6 +572,7 @@ export function importJob(
       action,
       original_url: originalUrl,
       ...(manual ? { manual } : {}),
+      ...(analyzePublic ? { analyze_public: true } : {}),
     },
   );
 }
@@ -644,4 +673,32 @@ export function saveRecommendationFeedback(
       expected_revision: expectedRevision,
     },
   );
+}
+
+
+export type ResumeDiscoveryJob = JobListing & {
+  resume_match: {
+    score: number | null;
+    evidence_coverage: number;
+    minimum_years: number | null;
+  };
+};
+
+type ResumeDiscoveryResult =
+  | { status: "resume_required" | "roles_required" | "evidence_changed" }
+  | {
+      status: "complete";
+      jobs: ResumeDiscoveryJob[];
+      roles: string[];
+      skills: string[];
+      stated_years: number | null;
+      evaluated: number;
+      candidate_limit_reached: boolean;
+      configured_boards: number;
+      automatically_added_boards?: number;
+      refresh_outcomes: Partial<Record<string, number>>;
+    };
+
+export function discoverFromResume() {
+  return request<ResumeDiscoveryResult>("resume-discovery", "POST", {});
 }

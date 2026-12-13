@@ -90,7 +90,7 @@ export default function AgentWorkflows({
 
     listWorkflows()
       .then(result => {
-        if (active) setRuns(result.records);
+        if (active) setRuns(result.records.filter(run => run.workflow_type !== "match_listing"));
       })
       .catch(error => {
         if (active) {
@@ -141,7 +141,7 @@ export default function AgentWorkflows({
       const result = await listWorkflows();
 
       if (mounted.current) {
-        setRuns(result.records);
+        setRuns(result.records.filter(run => run.workflow_type !== "match_listing"));
         setListFailed(false);
       }
     } catch (failure) {
@@ -293,9 +293,6 @@ export default function AgentWorkflows({
                 );
               }}
             >
-              <option value="match_listing">
-                Analyze job compatibility
-              </option>
               <option value="company_summary">
                 Summarize cached company listings
               </option>

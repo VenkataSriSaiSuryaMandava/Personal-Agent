@@ -122,3 +122,8 @@
     grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
   }
 }
+
+.ji-summary { padding: .7rem .85rem; border-radius: .6rem; background: color-mix(in srgb, var(--accent) 10%, var(--panel)); }
+.ji-evidence-group ul { display: grid; gap: .65rem; padding: 0; list-style: none; }
+.ji-evidence-group li { display: grid; gap: .2rem; padding: .65rem .75rem; border: 1px solid var(--border); border-radius: .55rem; }
+.ji-evidence-group blockquote, .ji-evidence-group li > span { margin: 0; color: var(--muted); }

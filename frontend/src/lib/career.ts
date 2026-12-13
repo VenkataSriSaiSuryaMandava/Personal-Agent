@@ -1,15 +1,32 @@
 import { workspaceFetch } from "@/lib/session-client";
+export type ProfileAddress = { line1: string; line2: string; city: string; region: string; country: string; postal_code: string };
+export type HistoryDates = { start_date: string; end_date: string; current: boolean };
+export type ProfileEducation = HistoryDates & {
+  school: string; degree: string; field: string; gpa: number | null; grading_scale: number | null;
+};
+export type ProfileExperience = HistoryDates & {
+  company: string; title: string; location: string;
+  employment_type: "" | "full_time" | "part_time" | "contract" | "internship" | "temporary" | "volunteer" | "other";
+  description: string;
+};
+export type ProfileProject = { title: string; description: string };
 export type CareerProfile = {
   full_name: string;
+  first_name: string;
+  last_name: string;
   email: string;
   phone: string;
   location: string;
   headline: string;
+  address: ProfileAddress;
   summary: string;
   skills: string[];
   education: string;
   experience: string;
   projects: string;
+  education_records: ProfileEducation[];
+  experience_records: ProfileExperience[];
+  project_records: ProfileProject[];
   target_roles: string[];
   target_locations: string[];
   work_mode: "any" | "remote" | "hybrid" | "onsite";

@@ -6,13 +6,13 @@ import {
   importJob,
   type JobDetail,
   type JobImportResult,
-  type ManualJobInput,
 } from "@/lib/discovery";
 
 import "./JobImportPanel.css";
 
 type Props = {
   disabled: boolean;
+  publicMode?: boolean;
   onManageSources: () => void;
   runOperation: (
     operation: () => Promise<void>,
@@ -20,102 +20,96 @@ type Props = {
   onImported: (
     job: JobDetail,
     created: boolean,
+    analysis?: JobImportResult["analysis"],
   ) => Promise<void>;
 };
 
 const REASONS: Record<string, string> = {
-  source_not_configured:
-    "Configure this employer board to enable automatic retrieval.",
+  dns_failed:
+    "The employer website could not be located.",
+  connection_failed:
+    "A secure connection to the employer website could not be established.",
   owner_retrieval_required:
-    "Automatic URL retrieval is available in Owner mode. You can enter the job details manually.",
+    "Automatic retrieval requires Owner access.",
   provider_unavailable:
-    "Automatic retrieval is unavailable for this provider.",
+    "The job website could not be retrieved.",
   source_disabled:
-    "The configured source is disabled.",
+    "Retrieval is disabled for this source.",
   retrieval_limited:
-    "The provider response exceeded retrieval limits.",
+    "The response exceeded safe retrieval limits.",
   retrieval_failed:
-    "The provider could not be retrieved.",
+    "The job page could not be retrieved.",
   provider_cooldown:
-    "The provider is temporarily subject to refresh limits.",
+    "The website is temporarily rate limited.",
   posting_not_found:
-    "The posting was not found in the available provider results.",
+    "The posting could not be found.",
+  security_rejected:
+    "This URL did not pass security validation.",
+  extraction_failed:
+    "The page was retrieved, but its job details could not be extracted.",
+  extraction_incomplete:
+    "The page did not expose a complete, identifiable posting.",
+  dynamic_content:
+    "The website loads its job details in the browser. Paste the visible posting details below.",
+  temporary_failure:
+    "The website returned a temporary server error.",
+  access_restricted:
+    "The website restricts automated access.",
+  authentication_required:
+    "The website requires sign-in. Aegis retrieves public postings without credentials.",
+  posting_expired:
+    "This job posting is no longer available.",
 };
 
 export default function JobImportPanel({
   disabled,
-  onManageSources,
+  publicMode,
   runOperation,
   onImported,
 }: Props) {
   const [url, setUrl] = useState("");
+  const [pasted, setPasted] = useState("");
+  const [clipboardError, setClipboardError] = useState("");
+  const [analyze, setAnalyze] = useState(false);
   const [result, setResult] =
     useState<JobImportResult | null>(null);
 
-  const [manual, setManual] = useState(false);
-  const [title, setTitle] = useState("");
-  const [company, setCompany] = useState("");
-  const [description, setDescription] = useState("");
-  const [location, setLocation] = useState("");
-  const [employment, setEmployment] = useState("");
-
-  const [mode, setMode] =
-    useState<NonNullable<ManualJobInput["work_mode"]>>(
-      "unknown",
-    );
-
-  async function resolve(action: "resolve" | "retrieve") {
+  async function retrieve() {
     await runOperation(async () => {
-      let response = await importJob(
-        url.trim(), action,
-      );
+      setResult(null);
 
-      if (
-        action === "resolve" &&
-        response.result === "retrieval_required"
-      ) {
-        response = await importJob(
-          url.trim(), "retrieve",
-        );
-      }
+      const response = await importJob(
+        url.trim(),
+        "retrieve",
+        undefined,
+        analyze && !publicMode,
+      );
 
       setResult(response);
 
       if (response.job) {
-        await onImported(response.job, false);
-        return;
+        await onImported(
+          response.job,
+          response.created === true,
+          response.analysis,
+        );
       }
-
-      setManual(false);
     });
   }
 
-  async function saveManual() {
+  async function saveManual(fields: FormData) {
     await runOperation(async () => {
       const originalUrl = url.trim();
-
-      const response = await importJob(
-        originalUrl,
-        "manual",
-        {
-          original_url: originalUrl,
-          title: title.trim(),
-          company: company.trim(),
-          description: description.trim(),
-          location: location.trim(),
-          employment_type: employment.trim(),
-          work_mode: mode,
-        },
-      );
-
-      if (!response.job) {
-        throw new Error("Unable to open imported job.");
-      }
-
-      await onImported(
-        response.job,
-        response.created === true,
-      );
+      const response = await importJob(originalUrl, "manual", {
+        original_url: originalUrl,
+        title: String(fields.get("title") ?? ""),
+        company: String(fields.get("company") ?? ""),
+        location: String(fields.get("location") ?? ""),
+        employment_type: String(fields.get("employment_type") ?? ""),
+        description: String(fields.get("description") ?? ""),
+      });
+      setResult(response);
+      if (response.job) await onImported(response.job, response.created === true);
     });
   }
 
@@ -125,40 +119,33 @@ export default function JobImportPanel({
       className="job-import-panel"
       aria-labelledby="job-import-heading"
     >
-      <h3 id="job-import-heading">Import a job posting</h3>
-
-      <p className="muted">
-        Paste the direct link to a job. Aegis will
-        check existing records and retrieve available
-        information from supported sources.
-      </p>
+      <h3 id="job-import-heading">Import job</h3>
 
       <form onSubmit={event => {
         event.preventDefault();
-        void resolve("resolve");
+        void retrieve();
       }}>
         <fieldset disabled={disabled}>
           <label>
-            Original job URL
+            Job URL
             <input
               type="url"
               required
               maxLength={2000}
               value={url}
-              placeholder="https://..."
+              placeholder="Paste a job posting URL"
               onChange={event => {
                 setUrl(event.target.value);
                 setResult(null);
-                setManual(false);
-                setTitle("");
-                setCompany("");
-                setDescription("");
-                setLocation("");
-                setEmployment("");
-                setMode("unknown");
               }}
             />
           </label>
+          {!publicMode && (
+            <label className="job-import-consent">
+              <input type="checkbox" checked={analyze} onChange={event => setAnalyze(event.target.checked)}/>
+              <span>Send retrieved public posting text to Gemini for analysis</span>
+            </label>
+          )}
 
           <div className="job-import-actions">
             <button
@@ -166,201 +153,66 @@ export default function JobImportPanel({
               className="secondary-button fw-primary"
               disabled={disabled || !url.trim()}
             >
-              {disabled ? "Checking opportunity…" : "Import opportunity"}
+              {disabled
+                ? "Retrieving job..."
+                : "Import job"}
             </button>
-
-
           </div>
         </fieldset>
       </form>
 
-      {result && (
-        <div className="job-import-result" role="status">
-          {result.result === "retrieval_required" && (
-            <>
-              <p>
-                Supported job-board URL detected.
-                No matching cached opportunity found.
-              </p>
+      {result && !result.job && (
+        <div
+          className="job-import-result"
+          role="status"
+          aria-live="polite"
+        >
+          <p>
+            {result.reason
+              ? REASONS[result.reason] ??
+                "The posting could not be imported."
+              : "Job information is not available yet."}
+          </p>
 
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={disabled}
-                onClick={() => void resolve("retrieve")}
-              >
-                Retrieve job details
-              </button>
-            </>
-          )}
-
-          {result.reason && (
-            <p>
-              {REASONS[result.reason] ??
-                "Automatic retrieval unavailable."}
-            </p>
-          )}
-
-          {result.result === "configuration_required" && (
-            <>
-              <p className="muted">
-                Provider: {result.provider}
-                {" · Board: "}{result.board}
-              </p>
-
-              <button
-                type="button"
-                className="secondary-button"
-                disabled={disabled}
-                onClick={onManageSources}
-              >
-                Configure job source
-              </button>
-            </>
-          )}
-
-          {result.result === "manual_required" &&
-            !result.reason && (
-              <p>
-                This employer is not supported for automatic
-                retrieval yet. No job has been imported or saved.
-                You can return to Discover or use the optional
-                manual fallback below.
-              </p>
-            )}
         </div>
       )}
 
-      {result && !result.job && (
-        <button
-          type="button"
-          className="secondary-button"
-          disabled={disabled}
-          onClick={() => setManual(value => !value)}
-        >
-          {manual ? "Close fallback" : "Paste job information instead"}
-        </button>
-      )}
-
-      {manual && (
+      <details key={result && !result.job ? result.reason : "manual"} className="job-import-manual" open={!!result && !result.job && result.reason !== "security_rejected"}>
+        <summary>Paste job details</summary>
+        <p>Open a posting you can access, select its visible description, and copy it. Then paste it here with the title and employer.</p>
         <form onSubmit={event => {
           event.preventDefault();
-          void saveManual();
+          void saveManual(new FormData(event.currentTarget));
         }}>
           <fieldset disabled={disabled}>
-            <h4>Job details</h4>
-
-            <p className="muted">
-              Paste the actual job information.
-              User-provided details and posting availability
-              are not independently verified.
-            </p>
-
-            <div className="job-import-grid">
-              <label>
-                Job title
-                <input
-                  required
-                  maxLength={160}
-                  value={title}
-                  onChange={event =>
-                    setTitle(event.target.value)}
-                />
-              </label>
-
-              <label>
-                Company
-                <input
-                  required
-                  maxLength={160}
-                  value={company}
-                  onChange={event =>
-                    setCompany(event.target.value)}
-                />
-              </label>
-
-            </div>
-
-            <details className="career-import-optional">
-              <summary>Optional job details</summary>
-              <div className="job-import-grid">
-              <label>
-                Location
-                <input
-                  maxLength={500}
-                  value={location}
-                  onChange={event =>
-                    setLocation(event.target.value)}
-                />
-              </label>
-
-              <label>
-                Employment type
-                <input
-                  maxLength={100}
-                  value={employment}
-                  placeholder="e.g. Full time"
-                  onChange={event =>
-                    setEmployment(event.target.value)}
-                />
-              </label>
-
-              <label>
-                Work mode
-                <select
-                  value={mode}
-                  onChange={event => setMode(
-                    event.target.value as
-                      NonNullable<ManualJobInput["work_mode"]>,
-                  )}
-                >
-                  <option value="unknown">Not specified</option>
-                  <option value="remote">Remote</option>
-                  <option value="hybrid">Hybrid</option>
-                  <option value="onsite">On-site</option>
-                </select>
-              </label>
-              </div>
-            </details>
-
-            <label>
-              Full job description
-              <textarea
-                required
-                maxLength={30000}
-                rows={9}
-                value={description}
-                placeholder="Paste responsibilities, qualifications and requirements."
-                onChange={event =>
-                  setDescription(event.target.value)}
-              />
-              <small className="muted">
-                {description.length.toLocaleString()} / 30,000 characters
-              </small>
-            </label>
-
+            <label>Job title<input name="title" required maxLength={160}/></label>
+            <label>Employer<input name="company" required maxLength={160}/></label>
+            <label>Location<input name="location" maxLength={500}/></label>
+            <label>Employment type<input name="employment_type" maxLength={100}/></label>
+            <label>Job description<textarea name="description" required maxLength={30000} rows={7}
+              value={pasted} onChange={event => setPasted(event.target.value)}/></label>
             <div className="job-import-actions">
-              <button
-                type="submit"
-                className="secondary-button"
-                disabled={
-                  !url.trim() ||
-                  !title.trim() ||
-                  !company.trim() ||
-                  !description.trim()
+              <button type="button" className="secondary-button" onClick={async () => {
+                setClipboardError("");
+                try {
+                  const text = await navigator.clipboard.readText();
+                  if (text.length > 30000) {
+                    setClipboardError("Select up to 30,000 characters from the posting.");
+                  } else if (text.trim()) {
+                    setPasted(text);
+                  } else {
+                    setClipboardError("Copy the posting description first.");
+                  }
+                } catch {
+                  setClipboardError("Paste the selected text directly into the description field.");
                 }
-              >
-                Import job
-              </button>
+              }}>Paste from clipboard</button>
+              <button type="submit" className="secondary-button fw-primary">Save pasted posting</button>
             </div>
-
-            <p className="muted">
-              Importing does not submit an application,
-              send messages or contact the employer.
-            </p>
+            {clipboardError && <p role="status">{clipboardError}</p>}
           </fieldset>
         </form>
-      )}
+      </details>
     </section>
   );
 }

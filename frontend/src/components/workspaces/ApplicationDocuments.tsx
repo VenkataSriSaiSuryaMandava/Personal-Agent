@@ -15,10 +15,14 @@ import { getResume, getProfile } from "@/lib/career";
 
 import {
   prepareApplicationContent,
+  resumeEditingNotes,
   printApplicationDocument,
 } from "@/lib/application-preparation";
 
+
 import { downloadApplicationDocx } from "@/lib/application-docx";
+
+import ApplicationPaper from "./ApplicationPaper";
 
 import "./ApplicationDocuments.css";
 
@@ -32,13 +36,16 @@ export default function ApplicationDocuments({
   applicationId,
   revision,
   disabled,
+  fixedKind,
 }: {
   applicationId: string;
   revision: number;
   disabled: boolean;
+  fixedKind?: DocumentKind;
 }) {
   const mounted = useRef(false);
   const operating = useRef(false);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
 
   const [context, setContext] =
     useState<DocumentContext | null>(null);
@@ -47,12 +54,13 @@ export default function ApplicationDocuments({
     useState<DocumentDetail | null>(null);
 
   const [kind, setKind] =
-    useState<DocumentKind>("tailored_resume");
+    useState<DocumentKind>(fixedKind ?? "tailored_resume");
 
   const [title, setTitle] =
-    useState("Tailored resume");
+    useState(LABELS[fixedKind ?? "tailored_resume"]);
 
   const [content, setContent] = useState("");
+  const [editingNotes, setEditingNotes] = useState<string[]>([]);
 
   const [targetRole, setTargetRole] = useState("");
   const [targetCompany, setTargetCompany] = useState("");
@@ -65,11 +73,22 @@ export default function ApplicationDocuments({
 
   useEffect(() => {
     mounted.current = true;
+    let active = true;
+    void getDocumentContext(applicationId).then(result => {
+      if (!active) return;
+      setContext(result);
+      setTargetRole(result.job.role);
+      setTargetCompany(result.job.company);
+      setJobRequirements(result.job.description);
+    }).catch(failure => {
+      if (active) setError(failure instanceof Error ? failure.message : "Could not load document sources.");
+    });
 
     return () => {
+      active = false;
       mounted.current = false;
     };
-  }, []);
+  }, [applicationId]);
 
   async function perform(action: () => Promise<void>) {
     if (disabled || operating.current) return;
@@ -101,7 +120,14 @@ export default function ApplicationDocuments({
     await perform(async () => {
       const result = await getDocumentContext(applicationId);
 
-      if (mounted.current) setContext(result);
+      if (!mounted.current) return;
+
+      setContext(result);
+      setTargetRole(result.job.role);
+      setTargetCompany(result.job.company);
+      setJobRequirements(previous => previous.trim() ? previous : result.job.description);
+      setEditingNotes([]);
+      setReviewed(false);
     });
   }
 
@@ -123,6 +149,11 @@ export default function ApplicationDocuments({
       !targetCompany.trim()
     ) {
       setError("Enter the target role and company.");
+      return;
+    }
+
+    if (!jobRequirements.trim()) {
+      setError("Paste the job description or key requirements first.");
       return;
     }
 
@@ -169,18 +200,23 @@ export default function ApplicationDocuments({
         requirements: jobRequirements,
       });
 
-      setTitle(LABELS[kind]);
+      setTitle(`${LABELS[kind]} - ${targetCompany} - ${targetRole}`.slice(0, 160));
       setContent(prepared);
+      setEditingNotes(kind === "tailored_resume" ? resumeEditingNotes(resume.extracted_text, jobRequirements) : []);
+      setSelected(null);
       setReviewed(false);
-
-      setNotice(
-        "Local draft prepared. Review all content before saving.",
-      );
+      setNotice("Editable draft generated locally. Review its claims before saving or downloading.");
+      requestAnimationFrame(() => editorRef.current?.focus());
     });
   }
 
   async function save() {
     if (!context || !context.master_resume) return;
+
+    if (kind === "cover_letter" && unsignedLetter(content)) {
+      setError("Add your name after the closing before saving.");
+      return;
+    }
 
     if (!reviewed) {
       setError("Review and confirm the document before saving.");
@@ -203,23 +239,38 @@ export default function ApplicationDocuments({
       setContent("");
       setReviewed(false);
 
-      setContext(previous => previous
-        ? {
-            ...previous,
-            documents: [
-              result,
-              ...previous.documents.filter(
-                item => item.id !== result.id,
-              ),
-            ],
-          }
-        : previous,
-      );
+      try {
+        const refreshed = await getDocumentContext(
+          applicationId,
+        );
+
+        if (mounted.current) setContext(refreshed);
+      } catch {
+        if (mounted.current) {
+          setContext(previous => previous ? { ...previous, documents: [result, ...previous.documents] } : previous);
+          setNotice("Document saved. Refresh sources if the version list is out of date.");
+        }
+        return;
+      }
 
       setNotice(
         "Document version saved to this application.",
       );
     });
+  }
+
+  function unsignedLetter(text: string) {
+    return /\[your (?:name|email)\]/i.test(text) || /^Sincerely,\s*$/i.test(text.trimEnd().split("\n").at(-1) ?? "");
+  }
+
+  function exportDocument(format: "pdf" | "docx", documentTitle: string, text: string) {
+    setError("");
+    try {
+      if (format === "pdf") printApplicationDocument(documentTitle, text);
+      else downloadApplicationDocx(documentTitle, text);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Unable to export this document.");
+    }
   }
 
   function download() {
@@ -247,25 +298,17 @@ export default function ApplicationDocuments({
   }
 
   const locked = disabled || busy;
-
   return (
-    <details className="application-documents">
-      <summary>Application documents</summary>
+    <details open={fixedKind ? true : undefined} className="application-documents">
+      <summary>{fixedKind ? LABELS[fixedKind] : "Application documents"}</summary>
 
-      <p className="muted">
-        Tailored documents belong to this application.
-        Your original resume is stored separately and
-        is never overwritten here.
-      </p>
-
-      <button
-        type="button"
-        className="secondary-button"
-        disabled={locked}
-        onClick={() => void load()}
-      >
-        {context ? "Refresh documents" : "Open documents"}
-      </button>
+      <div className="application-document-sources">
+        <p className="muted">Drafts are generated locally from your master resume and the job posting. Gemini is available for public posting analysis only.</p>
+        {context && <span className="application-local-badge">Local drafting</span>}
+        {(context || error) ? <button type="button" className="secondary-button" disabled={locked} onClick={() => void load()}>
+          {context ? "Refresh sources" : "Retry loading sources"}
+        </button> : <span role="status" className="muted">Loading document sources…</span>}
+      </div>
 
       {error && (
         <p className="notice error-notice" role="alert">
@@ -295,7 +338,7 @@ export default function ApplicationDocuments({
             </p>
           )}
 
-          {Object.entries(LABELS).map(([type, label]) => {
+          {Object.entries(LABELS).filter(([type]) => !fixedKind || type === fixedKind).map(([type, label]) => {
             const versions = context.documents.filter(
               item => item.kind === type,
             ).sort((a, b) => b.version - a.version);
@@ -354,7 +397,7 @@ export default function ApplicationDocuments({
                 {" "}{selected.profile_revision}
               </p>
 
-              <pre>{selected.content}</pre>
+              <ApplicationPaper content={selected.content}/>
 
               <div className="fw-actions">
                 <button
@@ -370,20 +413,7 @@ export default function ApplicationDocuments({
                   type="button"
                   className="secondary-button"
                   disabled={locked}
-                  onClick={() => {
-                    try {
-                      printApplicationDocument(
-                        selected.title,
-                        selected.content,
-                      );
-                    } catch (failure) {
-                      setError(
-                        failure instanceof Error
-                          ? failure.message
-                          : "Unable to open print preview.",
-                      );
-                    }
-                  }}
+                  onClick={() => exportDocument("pdf", selected.title, selected.content)}
                 >
                   Print / Save PDF
                 </button>
@@ -392,20 +422,7 @@ export default function ApplicationDocuments({
                   type="button"
                   className="secondary-button"
                   disabled={locked}
-                  onClick={() => {
-                    try {
-                      downloadApplicationDocx(
-                        selected.title,
-                        selected.content,
-                      );
-                    } catch (failure) {
-                      setError(
-                        failure instanceof Error
-                          ? failure.message
-                          : "Unable to export Word document.",
-                      );
-                    }
-                  }}
+                  onClick={() => exportDocument("docx", selected.title, selected.content)}
                 >
                   Download DOCX
                 </button>
@@ -440,17 +457,12 @@ export default function ApplicationDocuments({
           )}
 
           {context.master_resume && (
-            <details className="application-document-editor">
-              <summary>Save a tailored document</summary>
+            <details open={fixedKind ? true : undefined} className="application-document-editor">
+              <summary>{LABELS[kind]} editor</summary>
 
-              <p className="muted">
-                Prepare a local draft from your active resume
-                and career profile, or enter your own content.
-                Review every claim before saving.
-                Nothing is sent to an external AI provider.
-              </p>
+              <p className="muted">Generate an editable {LABELS[kind].toLowerCase()}, or write directly in the editor.</p>
 
-              <label>
+              {!fixedKind && <label>
                 Document type
                 <select
                   value={kind}
@@ -476,17 +488,20 @@ export default function ApplicationDocuments({
                     </option>
                   ))}
                 </select>
-              </label>
+              </label>}
 
+              <details className="application-posting-fields" open={!jobRequirements && !context.job.description ? true : undefined}>
+                <summary>Job details · {targetRole || "Role"}{targetCompany ? " at " + targetCompany : ""}</summary>
               <label>
                 Target role
                 <input
                   value={targetRole}
-                  maxLength={200}
+                  maxLength={500}
                   disabled={locked}
-                  onChange={event =>
-                    setTargetRole(event.target.value)
-                  }
+                  onChange={event => {
+                    setTargetRole(event.target.value);
+                    setReviewed(false);
+                  }}
                 />
               </label>
 
@@ -494,39 +509,47 @@ export default function ApplicationDocuments({
                 Target company
                 <input
                   value={targetCompany}
-                  maxLength={200}
+                  maxLength={500}
                   disabled={locked}
-                  onChange={event =>
-                    setTargetCompany(event.target.value)
-                  }
+                  onChange={event => {
+                    setTargetCompany(event.target.value);
+                    setReviewed(false);
+                  }}
                 />
               </label>
 
               <label>
-                Job requirements
+                Job description or requirements
+                {context.job.description && (
+                  <span className="muted"> · Loaded from the linked posting</span>
+                )}
                 <textarea
                   value={jobRequirements}
                   maxLength={30000}
                   rows={5}
                   disabled={locked}
                   placeholder="Paste relevant requirements from the job posting."
-                  onChange={event =>
-                    setJobRequirements(event.target.value)
-                  }
+                  onChange={event => {
+                    setJobRequirements(event.target.value);
+                    setReviewed(false);
+                  }}
                 />
               </label>
 
+              </details>
+              {!jobRequirements.trim() && <p className="muted">Add the job description in Job details to enable generation.</p>}
               <button
                 type="button"
-                className="secondary-button"
+                className="secondary-button fw-primary"
                 disabled={
                   locked ||
                   !targetRole.trim() ||
-                  !targetCompany.trim()
+                  !targetCompany.trim() ||
+                  !jobRequirements.trim()
                 }
                 onClick={() => void prepare()}
               >
-                Prepare local draft
+                {busy ? "Working…" : `${content ? "Regenerate" : "Generate"} ${LABELS[kind].toLowerCase()}`}
               </button>
 
               <label>
@@ -543,8 +566,9 @@ export default function ApplicationDocuments({
               </label>
 
               <label>
-                Tailored document content
+                Editable draft
                 <textarea
+                  ref={editorRef}
                   value={content}
                   maxLength={100000}
                   rows={12}
@@ -555,6 +579,20 @@ export default function ApplicationDocuments({
                   }}
                 />
               </label>
+
+              {content.trim() && editingNotes.length > 0 && (
+                <details>
+                  <summary>Evidence and suggested edits</summary>
+                  <p>The draft prioritizes supported bullets within their existing sections. Check the suggestions before adding any new detail.</p>
+                  <ul>{editingNotes.map(note => <li key={note}>{note}</li>)}</ul>
+                </details>
+              )}
+              {content.trim() && (
+                <details className="application-document-preview">
+                  <summary>Preview draft</summary>
+                  <ApplicationPaper content={content}/>
+                </details>
+              )}
 
               <label
                 style={{
@@ -576,6 +614,7 @@ export default function ApplicationDocuments({
                 that its claims are accurate.
               </label>
 
+              <div className="fw-actions">
               <button
                 type="button"
                 className="secondary-button"
@@ -590,6 +629,15 @@ export default function ApplicationDocuments({
               >
                 Save new document version
               </button>
+                {(["docx", "pdf"] as const).map(format => (
+                  <button type="button" key={format} className="secondary-button"
+                    disabled={locked || !reviewed || !title.trim() || !content.trim() ||
+                      (kind === "cover_letter" && unsignedLetter(content))}
+                    onClick={() => exportDocument(format, title, content)}>
+                    {format === "docx" ? "Download draft DOCX" : "Print / Save draft PDF"}
+                  </button>
+                ))}
+              </div>
             </details>
           )}
         </>

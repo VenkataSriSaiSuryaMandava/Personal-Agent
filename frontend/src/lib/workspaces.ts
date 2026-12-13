@@ -24,6 +24,7 @@ export type WorkspaceRecord = RecordInput & {
   revision: number;
   created_at: number;
   updated_at: number;
+  location?: string;
 };
 
 export type WorkspaceCounts = Record<
