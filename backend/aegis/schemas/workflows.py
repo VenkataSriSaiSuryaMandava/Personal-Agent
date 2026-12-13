@@ -18,6 +18,7 @@ WorkflowStatus = Literal[
 ]
 
 CapabilityName = Literal[
+    "memory.context",
     "career.company_summary",
     "career.match_listing",
     "career.refresh_source",
@@ -47,6 +48,17 @@ class StrictContract(BaseModel):
         extra="forbid",
         frozen=True,
     )
+
+
+class MemoryInput(StrictContract):
+    memory_id: UUID = Field(strict=False)
+    expected_revision: int = Field(ge=1, le=9007199254740991)
+
+
+class MemoryBudget(StrictContract):
+    revision: int = Field(ge=1)
+    input_bytes: int = Field(ge=1, le=16000)
+    serialized_bytes: int = Field(ge=1, le=32000)
 
 
 class CompanySummaryInput(StrictContract):
@@ -83,6 +95,7 @@ class RefreshSourceResult(StrictContract):
 
 class WorkflowCreate(StrictContract):
     workflow_type: Literal[
+        "memory_context",
         "company_summary",
         "match_listing",
         "refresh_source",

@@ -18,6 +18,7 @@ from aegis.storage.provider_throttle import PROVIDER_INTERVALS
 
 
 WORKFLOW_CAPABILITIES = {
+    "memory_context": "memory.context",
     "company_summary": "career.company_summary",
     "match_listing": "career.match_listing",
     "refresh_source": "career.refresh_source",
@@ -124,7 +125,7 @@ def create_workflow(user_id, request, path):
         if request.workflow_type in {
             "company_summary", "refresh_source",
         }
-        else "listing_id"
+        else "memory_id" if request.workflow_type == "memory_context" else "listing_id"
     )
 
     now = int(time.time())
@@ -157,7 +158,7 @@ def create_workflow(user_id, request, path):
                 SELECT id, provider, revision FROM job_sources
                 WHERE user_id = ?
                     AND id = ?
-                    AND enabled = 1
+                    AND enabled = 1 AND import_only = 0
             """, (user_id, target)).fetchone()
 
             if (
@@ -170,6 +171,12 @@ def create_workflow(user_id, request, path):
             ):
                 raise WorkflowNotFound()
 
+        elif request.workflow_type == "memory_context":
+            target_row = connection.execute("""
+                SELECT id, revision FROM workspace_records
+                WHERE user_id=? AND workspace='memory' AND id=?
+                  AND json_extract(payload, '$.status')='active'
+            """, (user_id, target)).fetchone()
         else:
             target_row = connection.execute("""
                 SELECT id FROM job_listings
@@ -191,7 +198,7 @@ def create_workflow(user_id, request, path):
 
         parameters = {input_field: target}
 
-        if request.workflow_type == "refresh_source":
+        if request.workflow_type in {"refresh_source", "memory_context"}:
             parameters["expected_revision"] = target_row["revision"]
 
         validated = capability.input_model.model_validate_json(

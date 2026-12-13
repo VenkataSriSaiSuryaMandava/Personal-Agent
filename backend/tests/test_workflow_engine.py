@@ -84,7 +84,7 @@ def test_schema_integrity(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 15
 
         assert connection.execute(
             "PRAGMA integrity_check"
@@ -390,6 +390,8 @@ def test_v8_migration_preserves_all_records(workflow_database):
     path, _ = workflow_database
 
     with connect(path) as connection:
+        # Remove schema 13 before historical migration.
+        connection.execute("DROP TABLE submission_approvals")
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
@@ -402,6 +404,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
         connection.execute(
             "ALTER TABLE job_listings DROP COLUMN employer_name"
         )
+        connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute("PRAGMA user_version = 8")
 
         tables = [
@@ -430,7 +433,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 15
 
         for table, records in before.items():
             assert [
@@ -468,6 +471,7 @@ def test_v9_migration_collision_rolls_back(workflow_database):
 
         # Deliberately retain workflow_runs to simulate
         # an inconsistent historical database.
+        connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute("PRAGMA user_version = 8")
 
     import sqlite3

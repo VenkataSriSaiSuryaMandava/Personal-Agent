@@ -133,7 +133,7 @@ def execute_workflow(
                     "career.company_summary",
                     "career.refresh_source",
                 }
-                else "listing_id"
+                else "memory_id" if expected == "memory.context" else "listing_id"
             )
 
             if str(getattr(parameters, input_field)) != run["target_id"]:
