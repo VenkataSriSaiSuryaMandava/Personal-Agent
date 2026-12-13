@@ -7,7 +7,11 @@ class TransportTest(unittest.TestCase):
             p=pathlib.Path(tmp); key=secrets.token_bytes(32); stop=[False]
             subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-days','1','-subj','/CN=localhost','-keyout',str(p/'key'),'-out',str(p/'cert')],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             guard=Guard('career',{'orchestrator':key},p/'replay',lambda:stop[0])
-            server=ThreadingHTTPServer(('127.0.0.1',0),handler('career',guard)); tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); tls.load_cert_chain(p/'cert',p/'key'); server.socket=tls.wrap_socket(server.socket,server_side=True)
+            server = ThreadingHTTPServer(('127.0.0.1', 0), handler('career', guard))
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls.load_cert_chain(p / 'cert', p / 'key')
+            server.socket = tls.wrap_socket(server.socket, server_side=True)
             t=threading.Thread(target=server.serve_forever,daemon=True); t.start()
             ctx=ssl.create_default_context(cafile=str(p/'cert')); url=f'https://localhost:{server.server_port}'
             def post(value,path='/internal/v1/security/probe'):
