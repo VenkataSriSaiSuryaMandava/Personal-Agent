@@ -1,5 +1,145 @@
 # Aegis master project handover
 
+## 2026-12-12 · Six-service Memory and inference gateway checkpoint
+
+This checkpoint supersedes historical service counts, inference routing,
+credential configuration and development priorities below.
+
+Production remains v0.4.0. Local development continues toward v0.5.0.
+Base reviewed commit: d63ed8c2d870494e494a3b5d48172ce3a250a601.
+
+### Activated runtime
+
+OrbStack context orbstack. Six healthy containers:
+
+- Next.js frontend.
+- Private Owner FastAPI backend.
+- Isolated Guest backend.
+- Independent AI Gateway.
+- Independent Context/MCP worker.
+- Independent Memory ranking worker.
+
+Owner SQLite schema remains 15. No migration or new dependency.
+
+### Memory and MCP
+
+- Explicit memory selection pins record revision.
+- Memory workflows persist bounded processing metrics.
+- Automatic internal indexing projects existing workspace,
+  conversation and workflow information.
+- Conversation retention policy governs eligible conversation context.
+- Local deterministic keyword recall uses bounded candidates.
+- Independent Memory worker has no network or database mount.
+- Dedicated Unix socket, peer identity and exact response verification.
+- Owner and Guest visual browser acceptance completed.
+- Company intelligence workflows automatically prepare relevant
+  local memory and persist processing metrics only.
+- Automatic preparation is not memory-aware reasoning.
+- Semantic memory, embeddings and RAG remain deferred.
+- Existing MCP context tools and hash-pinned skills are operational.
+- General reusable MCP tool contracts for the remaining services
+  will be implemented progressively. External MCP access is not enabled.
+
+### AI Gateway
+
+All four existing inference paths have distributed implementations:
+registered prompts, reviewed conversation, public job analysis and
+exact-consent candidate assessment.
+
+Signed purpose and classification contracts bind the exact payload.
+Pinned TLS, persistent nonce replay protection, quotas and live
+request-bound dispatch authorization remain enforced.
+
+Structured schemas are server-controlled. Distributed requests do not
+automatically retry or fall back to legacy provider execution.
+
+Candidate assessment preserves exact document review, single-use consent,
+session binding, revision checks and evidence validation. The provider
+terms gate remains disabled. Do not enable it without separate review.
+
+Gemini credentials are present only in the AI Gateway environment
+among the six verified runtime containers. Complete network-level
+egress enforcement remains pending.
+
+Accounting rejects missing or duplicate finalization and invalid token
+counts. Interrupted requests retain quota and uncertain outcomes.
+Unknown usage must remain unknown. Local ledger reports do not establish
+provider billing and exclude historical legacy backend usage.
+
+### Verification
+
+- 1775 backend tests passed.
+- 140 gateway regression tests passed, included in backend coverage.
+- 14 frontend unit tests passed.
+- Frontend lint, route generation and TypeScript checks passed.
+- Synthetic TLS and consent callback tests passed.
+- Six healthy containers after image rebuild.
+- Non-root, zero effective capabilities, seccomp and NoNewPrivs verified.
+- Memory and Context network isolation verified.
+- Gateway and worker storage boundaries verified.
+- Active database integrity and foreign keys verified.
+- HTTP origin and anonymous session security verified.
+- Separate comprehensive architecture regression remains outstanding.
+- No intentional live Gemini request during validation.
+- Authenticated candidate execution remains terms-gated.
+
+### Recovery and resource measurements
+
+Report:
+~/Downloads/Aegis_Gateway_Checkpoint_20261213T035048Z.md
+
+Verified backups:
+~/.aegis/backups/aegis-owner-checkpoint-20261213T035048Z.sqlite3
+~/.aegis/backups/aegis-gateway-checkpoint-20261213T035048Z.sqlite3
+
+Rollback manifest:
+~/.aegis/backups/rollback-20261213T035048Z.json
+
+Previous inference overlay:
+~/.aegis/backups/compose.pre-gateway-20261213T035048Z.yaml
+
+Preserve both persistent databases, RPC credentials, replay storage,
+older Desktop volumes and rollback images. Never restore an older
+database over newer records without a separately reviewed recovery plan.
+
+Measured combined container RAM: 204.75 MiB.
+Docker images: 1.515 GB.
+Docker volumes: 82.49 MB.
+Build cache: 1.736 GB.
+
+Gateway seven-day report recorded zero reservations.
+Actual historical provider charges remain unverified.
+
+### Operations
+
+Always use DOCKER_CONTEXT=orbstack ./deploy/connected.sh.
+Existing deployments must not rerun original RPC provisioning.
+
+New installations require both reviewed RPC provisioning and
+dedicated memory-ipc provisioning before activation. Full fresh-install
+validation of the new six-service configuration remains pending.
+
+### Agreed development direction
+
+Progressive target: sixteen independently deployable services.
+
+Next: AI Assistant, Tasks and Scheduler, bringing the local total to nine.
+Then Career and Research, followed by Email, Calendar and Integration
+Gateway. Coding and Browser follow according to release priorities.
+
+Reusable MCP contracts and registered skills accompany applicable
+service extraction. No generic external Owner permission.
+
+Secure persistent cloud Owner access remains mandatory for v0.5.0.
+Do not introduce unapproved infrastructure or paid services.
+Major UI redesign is deferred until after v0.5.0.
+RAG and semantic memory remain deferred.
+
+Synchronize the six development branches through reviewed changes.
+Keep deployment independent. Production promotion requires explicit
+approval. No force pushes, bypassed checks or permanent branch deletion.
+
+
 ## 2026-12-12 · v0.5.0 consolidation and verified local activation
 
 Production remains v0.4.0. This section supersedes historical branch, command and startup notes below. Development integration starts at 52a233b9b5dd831de2add55624ff7cf5f82a0296 after dependency PRs #71 and #79. Use [PR #80](https://github.com/VenkataSriSaiSuryaMandava/Personal-Agent/pull/80) for integration/v050-connected and the local Aegis_GitHub_Consolidation_Report.md for final checks, exact refs and tree comparison. Keep deployment independent.

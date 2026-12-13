@@ -1,5 +1,7 @@
 import type { NextRequest } from "next/server";
 
+type InternalMemoryOperation = "internal" | "recall";
+
 import {
   sessionBackend,
   sessionGateway,
@@ -23,6 +25,8 @@ export async function workspaceGateway(
   request: NextRequest,
   workspace: string,
   id?: string,
+  memoryContext = false,
+  internalMemory?: InternalMemoryOperation,
 ) {
   const rejected = rejectAuthRequest(request);
 
@@ -38,6 +42,31 @@ export async function workspaceGateway(
   if (unauthorized) return unauthorized;
 
   const method = request.method;
+
+  if (internalMemory !== undefined && (
+    !["internal", "recall"].includes(internalMemory) ||
+    workspace !== "memory" ||
+    id !== undefined ||
+    memoryContext ||
+    request.nextUrl.search ||
+    method !== (internalMemory === "internal" ? "GET" : "POST")
+  )) {
+    return authResponse(
+      { detail: "Invalid memory operation" },
+      422,
+    );
+  }
+
+  if (
+    memoryContext &&
+    (workspace !== "memory" || id !== undefined ||
+      method !== "POST" || request.nextUrl.search)
+  ) {
+    return authResponse(
+      { detail: "Invalid memory context request" },
+      422,
+    );
+  }
 
   if (
     !["GET", "POST", "PATCH", "DELETE"].includes(method) ||
@@ -167,7 +196,10 @@ export async function workspaceGateway(
 
   try {
     const response = await fetch(
-      sessionBackend(session) + BASE + "/" + workspace + (id ? "/" + id : "") + query,
+      internalMemory
+        ? sessionBackend(session) + BASE + "/memory/" + internalMemory
+        : sessionBackend(session) + BASE + "/" + workspace +
+        (memoryContext ? "/context" : id ? "/" + id : "") + query,
       {
         method,
         headers,

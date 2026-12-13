@@ -3,6 +3,7 @@ import json
 import os
 
 from aegis.distributed.context_host import invoke
+from aegis.distributed.context_mcp import assemble
 from aegis.services.agents.permissions import authorize_local_capability, CapabilityDenied
 from aegis.storage.database import connect
 from aegis.storage.settings import load_settings
@@ -32,7 +33,15 @@ def prepare(user_id, parameters, path):
     message = json.dumps(fields, separators=(",", ":"), ensure_ascii=False)
     if len(message) > 4000:
         raise ValueError("Selected memory exceeds context budget")
-    result = invoke("memory-context", {"message": message, "history": []})
+    arguments = {"message": message, "history": []}
+
+    # Validate against the existing MCP transport contract
+    # before opening the worker connection.
+    expected = assemble(arguments)
+    result = invoke("memory-context", arguments)
+
+    if result != expected:
+        raise RuntimeError("Memory context response mismatch")
     if selected(user_id, parameters, path) != fields:
         raise LookupError()
     return result

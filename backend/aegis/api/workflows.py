@@ -29,6 +29,9 @@ from aegis.schemas.workflows import (
 from aegis.security.request_storage import request_database
 
 from aegis.services.agents.memory import metrics
+from aegis.services.agents.agent_memory import (
+    company_memory_metrics,
+)
 from aegis.services.agents.execution import (
     execute_workflow,
     WorkflowBusy,
@@ -69,13 +72,37 @@ router = APIRouter(
 BODY_LIMIT = 4096
 
 
-def company_handler(user_id, parameters, path):
+def company_handler(
+    user_id,
+    parameters,
+    path,
+    *,
+    check_session=None,
+):
     try:
-        return get_company_intelligence(
+        result = get_company_intelligence(
             user_id,
             str(parameters.source_id),
             path,
         )
+
+        if check_session is not None:
+            check_session()
+
+            context = company_memory_metrics(
+                user_id,
+                result["company"],
+                path,
+                reauthorize=check_session,
+            )
+
+            if context is not None:
+                result = {
+                    **result,
+                    "memory_context": context,
+                }
+
+        return result
 
     except SourceNotFound:
         raise LookupError("Target unavailable") from None
@@ -395,6 +422,14 @@ async def run_workflow(
                 ),
                 handlers={
                     **HANDLERS,
+                    "career.company_summary":
+                        lambda owner, parameters, path:
+                            company_handler(
+                                owner,
+                                parameters,
+                                path,
+                                check_session=check_discovery_session,
+                            ),
                     "career.refresh_source":
                         lambda owner, parameters, path:
                             discovery_handler(

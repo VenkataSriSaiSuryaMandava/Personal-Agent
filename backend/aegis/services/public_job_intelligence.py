@@ -299,14 +299,32 @@ def analyze_public_import(user_id, job, captured, *, path, check_session):
                     # Existing conservative privacy gate runs after redaction and
                     # before provider construction or quota reservation.
                     require_reviewed_content(["\n".join(lines)], DataClass.PUBLIC, approved=True)
-                    provider = create_provider(requested_model=model)
-                    provider.before_send = recheck
-                    gateway = OutboundGateway(
-                        provider,
-                        GatewayContext(cloud_enabled=True, scoped_grant=True),
-                        before_request=reserve_request,
-                    )
-                    response = gateway.complete_public_job(evidence, RESPONSE_SCHEMA, INSTRUCTIONS)
+                    if os.getenv("AEGIS_DISTRIBUTED_INFERENCE") == "1":
+                        from aegis.distributed.dynamic_inference import (
+                            remote_reviewed,
+                        )
+
+                        reserve_request()
+
+                        response = remote_reviewed(
+                            "public_job_analysis",
+                            DataClass.PUBLIC.value,
+                            model,
+                            evidence,
+                            recheck=recheck,
+                        )
+
+                    else:
+                        provider = create_provider(requested_model=model)
+                        provider.before_send = recheck
+                        gateway = OutboundGateway(
+                            provider,
+                            GatewayContext(cloud_enabled=True, scoped_grant=True),
+                            before_request=reserve_request,
+                        )
+                        response = gateway.complete_public_job(
+                            evidence, RESPONSE_SCHEMA, INSTRUCTIONS,
+                        )
                     result["usage"] = response.usage
                     recheck()
                     result["sections"] = organize_evidence(response.text, lines)

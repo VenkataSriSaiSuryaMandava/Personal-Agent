@@ -1,5 +1,7 @@
 "use client";
 
+import { InternalMemoryPanel } from "./InternalMemoryPanel";
+
 import {
   useEffect,
   useRef,
@@ -29,6 +31,7 @@ import IntegrationPanel from "./IntegrationPanel";
 import WorkspaceInsights from "./WorkspaceInsights";
 import WorkspaceCollection from "./WorkspaceCollection";
 import MemoryDiagnostics from "./MemoryDiagnostics";
+import MemoryContextPanel from "./MemoryContextPanel";
 import ApplicationWorkspace from "./ApplicationWorkspace";
 
 import "./FunctionalWorkspace.css";
@@ -1085,6 +1088,14 @@ export default function FunctionalWorkspace({
       {(focused || (workspace !== "jobs" && visible.length > 0)) &&
         <WorkspaceCollection workspace={workspace} records={focused ? [focused] : visible} renderRecord={renderRecord}/>
       }
+
+      {workspace === "memory" && !publicMode && (
+        <MemoryContextPanel records={records}/>
+      )}
+
+      {workspace === "memory" && !publicMode && (
+        <InternalMemoryPanel/>
+      )}
 
       {workspace !== "jobs" && <IntegrationPanel workspace={workspace}/>}
 

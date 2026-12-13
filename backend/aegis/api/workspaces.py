@@ -133,6 +133,9 @@ async def memory_context(request: Request, user_id: int = Depends(authorize)):
     from aegis.services.agents.permissions import CapabilityDenied
     from aegis.storage.settings import SettingsUnavailable
 
+    if request.query_params:
+        deny(422, "Invalid query")
+
     selection = await read_payload(request, MemoryInput)
     if await run_in_threadpool(authorize, request) != user_id:
         deny(403, "Owner required")
@@ -142,10 +145,80 @@ async def memory_context(request: Request, user_id: int = Depends(authorize)):
         deny(403, "Memory context unavailable")
     except LookupError:
         deny(404, "Selection unavailable")
-    except (ProviderUnavailable, SettingsUnavailable):
+    except (ProviderUnavailable, SettingsUnavailable, RuntimeError):
         deny(503, "Context unavailable")
     if await run_in_threadpool(authorize, request) != user_id:
         deny(403, "Owner required")
+    return respond(result)
+
+
+@router.post("/memory/recall")
+async def recall_memory(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.schemas.internal_memory import RecallRequest
+    from aegis.services.agents.internal_memory import recall
+    from aegis.services.agents.permissions import CapabilityDenied
+    from aegis.security.gateway import ProviderUnavailable
+    from aegis.storage.settings import SettingsUnavailable
+
+    if request.query_params:
+        deny(422, "Invalid query")
+
+    selection = await read_payload(request, RecallRequest)
+
+    if await run_in_threadpool(authorize, request) != user_id:
+        deny(403, "Owner required")
+
+    try:
+        result = await run_in_threadpool(
+            execute,
+            recall,
+            user_id,
+            selection.query,
+            selection.limit,
+        )
+    except CapabilityDenied:
+        deny(403, "Memory recall unavailable")
+    except LookupError:
+        deny(409, "Memory changed; retry recall")
+    except (ProviderUnavailable, SettingsUnavailable, RuntimeError):
+        deny(503, "Memory recall unavailable")
+
+    if await run_in_threadpool(authorize, request) != user_id:
+        deny(403, "Owner required")
+
+    return respond(result)
+
+
+@router.get("/memory/internal")
+async def internal_memory(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.services.agents.internal_memory import snapshot
+    from aegis.services.agents.permissions import CapabilityDenied
+    from aegis.storage.settings import SettingsUnavailable
+
+    if request.query_params:
+        deny(422, "Invalid query")
+
+    if await run_in_threadpool(authorize, request) != user_id:
+        deny(403, "Owner required")
+
+    try:
+        result = await run_in_threadpool(
+            execute, snapshot, user_id,
+        )
+    except CapabilityDenied:
+        deny(403, "Internal memory unavailable")
+    except (SettingsUnavailable, RuntimeError):
+        deny(503, "Internal memory unavailable")
+
+    if await run_in_threadpool(authorize, request) != user_id:
+        deny(403, "Owner required")
+
     return respond(result)
 
 

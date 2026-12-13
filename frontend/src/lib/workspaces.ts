@@ -393,3 +393,226 @@ export function removeRecord(
     revision: record.revision,
   });
 }
+
+
+export interface MemoryContextResult {
+  transcript: string;
+  input_bytes: number;
+  serialized_bytes: number;
+}
+
+export async function prepareMemoryContext(
+  record: WorkspaceRecord,
+): Promise<MemoryContextResult> {
+  if (record.workspace !== "memory" || record.status !== "active") {
+    throw new Error("Select an active memory.");
+  }
+
+  const response = await workspaceFetch(
+    "/api/agent/workspaces/memory/context",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        memory_id: recordIdentifier(record.id),
+        expected_revision: validRevision(record.revision),
+      }),
+      signal: AbortSignal.timeout(15000),
+    },
+  );
+
+  if (!response.ok) {
+    if (response.status === 404 || response.status === 409) {
+      throw new Error("Memory changed or was removed. Refresh and retry.");
+    }
+
+    if (response.status === 403) {
+      throw new Error("Context preparation denied. Check permissions and emergency stop.");
+    }
+
+    if (response.status === 422) {
+      throw new Error("Memory exceeds the context budget or is invalid.");
+    }
+
+    throw new Error("Local context preparation unavailable.");
+  }
+
+  const data: MemoryContextResult = await response.json();
+
+  if (
+    typeof data.transcript !== "string" ||
+    !Number.isSafeInteger(data.input_bytes) ||
+    !Number.isSafeInteger(data.serialized_bytes) ||
+    data.input_bytes < 1 ||
+    data.input_bytes > 16000 ||
+    data.serialized_bytes < 1 ||
+    data.serialized_bytes > 96512 ||
+    new TextEncoder().encode(data.transcript).byteLength !== data.serialized_bytes
+  ) {
+    throw new Error("Invalid context service response.");
+  }
+
+  return data;
+}
+
+
+export type InternalMemoryCategory =
+  | "working"
+  | "episodic"
+  | "procedural"
+  | "operational"
+  | "explicit";
+
+export type InternalMemoryCounts =
+  Record<InternalMemoryCategory, number>;
+
+export type InternalMemoryMatch = {
+  source: string;
+  id: string;
+  revision: number | null;
+  updated_at: number;
+  title: string;
+  content: string;
+  score: number;
+};
+
+export type InternalRecallResult = {
+  matches: InternalMemoryMatch[];
+  input_bytes: number;
+  serialized_bytes: number;
+  local_only: true;
+};
+
+async function internalMemoryRequest(
+  operation: "internal" | "recall",
+  query?: string,
+  signal?: AbortSignal,
+): Promise<unknown> {
+  const url = new URL(
+    "/api/agent/workspaces/memory/" + operation,
+    window.location.origin,
+  );
+
+  const response = await workspaceFetch(url, {
+    method: operation === "internal" ? "GET" : "POST",
+    body: operation === "recall"
+      ? JSON.stringify({ query, limit: 8 })
+      : undefined,
+    headers: operation === "recall"
+      ? { "Content-Type": "application/json" }
+      : undefined,
+    credentials: "same-origin",
+    redirect: "error",
+    cache: "no-store",
+    signal: signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
+      : AbortSignal.timeout(15000),
+  });
+
+  if (response.status === 401) {
+    window.dispatchEvent(new Event("aegis-session-expired"));
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      response.status === 409
+        ? "Memory changed. Search again."
+        : response.status === 403
+          ? "Memory access unavailable."
+          : "Internal memory request failed.",
+    );
+  }
+
+  return response.json();
+}
+
+export async function getInternalMemory(
+  signal?: AbortSignal,
+): Promise<InternalMemoryCounts> {
+  const data = await internalMemoryRequest(
+    "internal", undefined, signal,
+  ) as {
+    counts?: InternalMemoryCounts;
+    local_only?: boolean;
+    limit_per_category?: number;
+  };
+
+  const keys = [
+    "working",
+    "episodic",
+    "procedural",
+    "operational",
+    "explicit",
+  ] as const;
+
+  const counts = data?.counts;
+
+  if (
+    data?.local_only !== true ||
+    data.limit_per_category !== 20 ||
+    !counts ||
+    !keys.every(key =>
+      Number.isSafeInteger(counts[key]) &&
+      counts[key] >= 0 &&
+      counts[key] <= 20
+    )
+  ) {
+    throw new Error("Invalid internal memory response.");
+  }
+
+  return counts;
+}
+
+export async function recallInternalMemory(
+  query: string,
+  signal?: AbortSignal,
+): Promise<InternalRecallResult> {
+  if (!query.trim() || query.length > 500) {
+    throw new Error("Enter a valid search.");
+  }
+
+  const result = await internalMemoryRequest(
+    "recall", query.trim(), signal,
+  ) as InternalRecallResult;
+
+  if (
+    result?.local_only !== true ||
+    !Array.isArray(result.matches) ||
+    result.matches.length > 8 ||
+    !Number.isSafeInteger(result.input_bytes) ||
+    result.input_bytes < 0 ||
+    result.input_bytes > 16000 ||
+    !Number.isSafeInteger(result.serialized_bytes) ||
+    result.serialized_bytes < 0 ||
+    result.serialized_bytes > 96512 ||
+    !result.matches.every(item =>
+      item &&
+      typeof item.source === "string" &&
+      [
+        "conversation", "memory", "tasks", "jobs",
+        "calendar", "research", "coding", "browser",
+      ].includes(item.source) &&
+      typeof item.id === "string" &&
+      UUID_PATTERN.test(item.id) &&
+      typeof item.title === "string" &&
+      item.title.length <= 160 &&
+      typeof item.content === "string" &&
+      item.content.length <= 1800 &&
+      Number.isSafeInteger(item.updated_at) &&
+      item.updated_at >= 0 &&
+      Number.isSafeInteger(item.score) &&
+      item.score > 0 &&
+      (
+        item.revision === null ||
+        (
+          Number.isSafeInteger(item.revision) &&
+          item.revision >= 1
+        )
+      )
+    )
+  ) {
+    throw new Error("Invalid memory recall response.");
+  }
+
+  return result;
+}

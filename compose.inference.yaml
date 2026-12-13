@@ -44,7 +44,10 @@ services:
     security_opt: [no-new-privileges:true, seccomp=./deploy/seccomp-moby-27.5.1.json]
     environment:
       AEGIS_CONTEXT_SERVICE: "1"
+      AEGIS_MEMORY_SERVICE: "1"
       AEGIS_DISTRIBUTED_INFERENCE: "1"
+      GEMINI_API_KEY: ""
+      GROQ_API_KEY: ""
       AEGIS_INFERENCE_RPC_KEY_FILE: /rpc-client/rpc.key
       AEGIS_INFERENCE_RPC_CA_FILE: /rpc-client/ca.crt
     networks: [default, inference-internal]
@@ -53,8 +56,11 @@ services:
       - {type: volume, source: rpc-client, target: /rpc-client, read_only: true, volume: {nocopy: true}}
       - {type: volume, source: dispatch, target: /dispatch, volume: {nocopy: true}}
       - {type: volume, source: context-ipc, target: /context-ipc, read_only: true, volume: {nocopy: true}}
+      - {type: volume, source: memory-ipc, target: /memory-ipc, read_only: true, volume: {nocopy: true}}
     depends_on:
       context:
+        condition: service_healthy
+      memory:
         condition: service_healthy
       ai-gateway:
         condition: service_healthy
@@ -72,6 +78,35 @@ services:
       timeout: 3s
       start_period: 5s
       retries: 3
+
+  memory:
+    <<: *worker
+    command: [python, -m, aegis.distributed.memory_server]
+    network_mode: none
+    mem_limit: 256m
+    volumes:
+      - {type: volume, source: memory-ipc, target: /memory-ipc, volume: {nocopy: true}}
+    healthcheck:
+      test: [CMD, python, -m, aegis.distributed.memory_host]
+      interval: 30s
+      start_interval: 2s
+      timeout: 7s
+      start_period: 10s
+      retries: 3
+
+  provision-memory:
+    <<: *worker
+    profiles: [setup]
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    cap_add: [CHOWN]
+    healthcheck:
+      disable: true
+    entrypoint: [python, -I, /provision_memory.py]
+    volumes:
+      - ./deploy/provision_memory.py:/provision_memory.py:ro
+      - {type: volume, source: memory-ipc, target: /memory-ipc, volume: {nocopy: true}}
 
   ai-gateway:
     <<: *worker
@@ -140,6 +175,7 @@ networks:
   inference-egress: {}
 volumes:
   context-ipc:
+  memory-ipc:
   dispatch:
   rpc-server:
   rpc-client:

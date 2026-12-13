@@ -102,6 +102,9 @@ class WorkflowCreate(StrictContract):
     ]
     target_id: UUID = Field(strict=False)
     request_key: UUID = Field(strict=False)
+    expected_revision: int | None = Field(
+        default=None, ge=1, le=9007199254740991,
+    )
 
 
 class WorkflowCancel(StrictContract):
@@ -116,7 +119,16 @@ class DepartmentSummary(StrictContract):
     count: int = Field(ge=0)
 
 
+class AgentMemoryMetrics(StrictContract):
+    status: Literal["prepared", "unavailable"]
+    matches: int = Field(ge=0, le=4)
+    input_bytes: int = Field(ge=0, le=16000)
+    serialized_bytes: int = Field(ge=0, le=96512)
+    local_only: Literal[True]
+
+
 class CompanySummaryResult(StrictContract):
+    memory_context: AgentMemoryMetrics | None = None
     source_id: str
     company: str = Field(max_length=160)
     provider: str

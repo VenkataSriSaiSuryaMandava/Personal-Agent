@@ -64,13 +64,39 @@ class ReplayGuard:
             db.execute("UPDATE dispatch_usage SET status='uncertain' WHERE status='pending'")
 
     def finish(self, nonce, status, usage, elapsed):
+        if (
+            status not in {"completed", "denied", "uncertain"}
+            or type(usage) is not dict
+            or type(elapsed) is not int
+            or elapsed < 0
+            or elapsed > 9223372036854775807
+        ):
+            raise UsageStorageUnavailable("Invalid accounting result")
+
+        for field in (
+            "input_tokens", "output_tokens", "total_tokens",
+        ):
+            value = usage.get(field)
+
+            if value is not None and (
+                type(value) is not int
+                or not 0 <= value <= 9223372036854775807
+            ):
+                raise UsageStorageUnavailable("Invalid accounting result")
+
         try:
             with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
-                db.execute("""UPDATE dispatch_usage SET status=?, input_tokens=?, output_tokens=?,
+                cursor = db.execute("""UPDATE dispatch_usage SET status=?, input_tokens=?, output_tokens=?,
                     total_tokens=?, elapsed_ms=? WHERE nonce=? AND status='pending'""",
                     (status, usage.get("input_tokens"), usage.get("output_tokens"),
                      usage.get("total_tokens"), elapsed, nonce))
-        except sqlite3.Error:
+
+                if cursor.rowcount != 1:
+                    raise UsageStorageUnavailable(
+                        "Pending accounting record unavailable"
+                    )
+
+        except (sqlite3.Error, OSError, OverflowError):
             raise UsageStorageUnavailable("Accounting unavailable") from None
 
     def reserve(self, claims):
@@ -85,6 +111,35 @@ class ReplayGuard:
                     VALUES (?,?,?,'pending')""", (claims['nonce'], now, claims['model']))
         except (sqlite3.Error, OSError):
             raise UsageStorageUnavailable('Inference service usage storage unavailable') from None
+
+    def verify_dynamic(self, envelope, now=None):
+        from aegis.distributed.inference_contract import verify
+
+        now = int(time.time()) if now is None else now
+        claims, payload = verify(
+            self.key, envelope, now=now,
+        )
+
+        try:
+            with closing(sqlite3.connect(
+                self.path, timeout=2,
+            )) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "DELETE FROM inference_replay WHERE expires <= ?",
+                    (now,),
+                )
+                db.execute(
+                    "INSERT INTO inference_replay VALUES (?,?)",
+                    (claims["nonce"], claims["expires"]),
+                )
+
+        except (sqlite3.Error, OSError):
+            raise GatewayDenied(
+                "Inference replay denied"
+            ) from None
+
+        return claims, payload
 
     def verify(self, envelope, now=None):
         now = int(time.time()) if now is None else now

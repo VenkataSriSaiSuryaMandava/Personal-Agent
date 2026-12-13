@@ -1,6 +1,8 @@
 import { workspaceFetch } from "./session-client";
+import { listRecords } from "./workspaces";
 
 export type WorkflowType =
+  | "memory_context"
   | "company_summary"
   | "match_listing"
   | "refresh_source";
@@ -48,6 +50,7 @@ export interface WorkflowEvent {
 export interface WorkflowTarget {
   id: string;
   label: string;
+  revision?: number;
 }
 
 const BASE = "/api/agent/workflows";
@@ -139,7 +142,16 @@ export function createWorkflow(
   workflowType: WorkflowType,
   targetId: string,
   requestKey: string,
+  expectedRevision?: number,
 ) {
+  if (
+    workflowType === "memory_context" &&
+    (!Number.isSafeInteger(expectedRevision) ||
+      expectedRevision === undefined || expectedRevision < 1)
+  ) {
+    throw new Error("Select a valid memory revision.");
+  }
+
   return request<WorkflowRun>(BASE, {
     method: "POST",
     headers: {
@@ -149,6 +161,9 @@ export function createWorkflow(
       workflow_type: workflowType,
       target_id: validId(targetId),
       request_key: validId(requestKey),
+      ...(workflowType === "memory_context"
+        ? { expected_revision: expectedRevision }
+        : {}),
     }),
   });
 }
@@ -178,6 +193,18 @@ export function cancelWorkflow(run: WorkflowRun) {
 export async function listWorkflowTargets(
   type: WorkflowType,
 ): Promise<WorkflowTarget[]> {
+  if (type === "memory_context") {
+    const result = await listRecords("memory");
+
+    return result.records
+      .filter(row => row.workspace === "memory" && row.status === "active")
+      .map(row => ({
+        id: validId(row.id),
+        label: row.title + " · Revision " + row.revision,
+        revision: row.revision,
+      }));
+  }
+
   if (type === "company_summary" || type === "refresh_source") {
     const result = await request<{
       available_providers: string[];

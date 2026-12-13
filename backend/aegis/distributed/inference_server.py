@@ -9,7 +9,13 @@ from pathlib import Path
 
 from aegis.distributed.dispatch import confirm
 from aegis.distributed.inference_rpc import PATH, ReplayGuard, load_key
-from aegis.models.gemini import unique_fields
+from aegis.models.gemini import (
+    unique_fields,
+    InvalidStructuredResponse,
+)
+from aegis.policy import DataClass
+from aegis.security.gateway import ProviderTimedOut
+from aegis.distributed.dynamic_inference import MAX_ENVELOPE
 from aegis.models.registry import create_provider
 from aegis.security.gateway import GatewayContext, GatewayDenied, OutboundGateway, ProviderUnavailable
 from aegis.security.runtime_policy import ai_enabled
@@ -49,20 +55,40 @@ def handler(guard, enabled=require_enabled, provider_factory=create_provider):
         def do_POST(self):
             try:
                 enabled()
-                if (self.path != PATH or self.headers.get('Transfer-Encoding')
+                dynamic = self.path == PATH + "/reviewed"
+
+                if (self.path not in {PATH, PATH + "/reviewed"} or self.headers.get('Transfer-Encoding')
                         or len(self.headers.get_all('Content-Length',[])) != 1
                         or self.headers.get_content_type() != 'application/json'):
                     raise ValueError()
                 size = int(self.headers['Content-Length'])
-                if not 0 < size <= 2048:
+                limit = MAX_ENVELOPE if dynamic else 2048
+
+                if not 0 < size <= limit:
                     raise ValueError()
                 envelope = json.loads(self.rfile.read(size),object_pairs_hook=unique_fields)
-                prompt, model = guard.verify(envelope)
+                if dynamic:
+                    claims, payload = guard.verify_dynamic(
+                        envelope,
+                    )
+                    model = claims["model"]
+                    prompt = payload["prompt"]
+                else:
+                    prompt, model = guard.verify(envelope)
+
                 enabled()
                 provider = provider_factory(requested_model=model)
+                reserved = False
+
                 def before_request():
+                    nonlocal reserved
+
+                    if reserved:
+                        raise GatewayDenied("Duplicate reservation")
+
                     enabled()
                     guard.reserve(envelope["claims"])
+                    reserved = True
 
                 def before_send():
                     confirm(guard.key, envelope)
@@ -75,21 +101,68 @@ def handler(guard, enabled=require_enabled, provider_factory=create_provider):
                 started = time.monotonic()
                 status = "uncertain"
                 try:
-                    message = gateway.complete(prompt)
+                    if not dynamic:
+                        message = gateway.complete(prompt)
+
+                    elif claims["purpose"] == "reviewed_conversation":
+                        message = gateway.complete_reviewed(
+                            prompt,
+                            DataClass(claims["classification"]),
+                            retry_503=False,
+                        )
+
+                    elif claims["purpose"] == "public_job_analysis":
+                        from aegis.services.public_job_intelligence import (
+                            RESPONSE_SCHEMA,
+                            INSTRUCTIONS,
+                        )
+
+                        response = gateway.complete_public_job(
+                            prompt,
+                            RESPONSE_SCHEMA,
+                            INSTRUCTIONS,
+                            retry_503=False,
+                        )
+
+                        message = response.text
+
+                    elif claims["purpose"] == "candidate_match_v1":
+                        response = gateway.complete_dispatched_candidate(
+                            prompt,
+                            confirm_consent=before_send,
+                        )
+
+                        message = response.text
+
+                    else:
+                        raise GatewayDenied(
+                            "Inference purpose denied"
+                        )
+
                     status = "completed"
                 except GatewayDenied:
                     status = "denied"
                     raise
                 finally:
-                    guard.finish(envelope["claims"]["nonce"], status, provider.usage,
-                                 int((time.monotonic() - started) * 1000))
+                    if reserved:
+                        guard.finish(
+                            envelope["claims"]["nonce"],
+                            status,
+                            provider.usage,
+                            int((time.monotonic() - started) * 1000),
+                        )
                 enabled()
                 result = {'model':model,'message':message}
+
+                if dynamic:
+                    result["usage"] = provider.usage
             except (GatewayDenied,ValueError,TypeError,KeyError,AttributeError,RecursionError):
                 return self.reply(403, {'error':'denied'})
             except RateLimitExceeded:
                 return self.reply(429, {'error':'rate_limit'})
-            except (ProviderUnavailable,UsageStorageUnavailable,OSError):
+            except ProviderTimedOut:
+                return self.reply(504, {'error':'timeout'})
+            except (ProviderUnavailable,UsageStorageUnavailable,OSError,InvalidStructuredResponse):
                 return self.reply(503, {'error':'unavailable'})
             self.reply(200,result)
     return Handler
