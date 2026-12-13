@@ -113,7 +113,11 @@ async def conversation(
             deny(503, "Conversation storage unavailable")
 
     try:
-        result = await run_in_threadpool(run_conversation, payload)
+        def reauthorize():
+            if authorize(request) != user_id:
+                raise GatewayDenied("Owner changed")
+
+        result = await run_in_threadpool(run_conversation, payload, reauthorize=reauthorize)
     except GatewayDenied:
         deny(403, "Conversation denied by policy")
     except RateLimitExceeded:

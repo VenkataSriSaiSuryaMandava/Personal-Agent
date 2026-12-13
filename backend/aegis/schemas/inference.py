@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 from aegis.security.prompts import PromptId
 
@@ -10,6 +10,13 @@ class InferenceRequest(BaseModel):
 
     prompt_id: PromptId
     approved: Literal[True]
+
+    @field_validator("approved", mode="before")
+    @classmethod
+    def _strict_approval(cls, value):
+        if value is not True:
+            raise ValueError("Explicit approval required")
+        return value
 
 
 class InferenceResponse(BaseModel):

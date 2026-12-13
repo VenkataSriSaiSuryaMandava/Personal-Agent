@@ -38,7 +38,7 @@ def test_schema_version(settings_database):
 
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 15
 
 
 def test_default_settings(settings_database):
@@ -291,6 +291,8 @@ def test_migration_from_version_two_preserves_owner(
 
     with connect(settings_database) as connection:
 
+        # Remove schema 13 before historical migration.
+        connection.execute("DROP TABLE submission_approvals")
         connection.execute("DROP TABLE IF EXISTS application_documents")
         connection.execute("DROP TABLE IF EXISTS job_import_references")
         connection.execute("DROP TABLE IF EXISTS discovery_provider_throttle")
@@ -331,6 +333,7 @@ def test_migration_from_version_two_preserves_owner(
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute("PRAGMA user_version = 2")
 
     initialize_database(settings_database)
@@ -361,6 +364,7 @@ def test_migration_failure_rolls_back(settings_database):
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute("PRAGMA user_version = 2")
 
     with pytest.raises(sqlite3.OperationalError):

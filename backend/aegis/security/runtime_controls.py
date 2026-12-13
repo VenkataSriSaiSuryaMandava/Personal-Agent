@@ -25,7 +25,7 @@ class RuntimeControls:
     def __init__(self, path: Path = DATABASE_PATH):
         self.path = path
 
-    def require_cloud(self) -> None:
+    def require_cloud(self) -> int:
         if not ai_enabled():
             raise GatewayDenied("AI is disabled in this deployment")
 
@@ -39,7 +39,8 @@ class RuntimeControls:
             raise GatewayDenied("Cloud inference is disabled")
 
         try:
-            settings = load_settings(self.path).settings
+            snapshot = load_settings(self.path)
+            settings = snapshot.settings
         except (
             SettingsUnavailable,
             sqlite3.Error,
@@ -57,6 +58,7 @@ class RuntimeControls:
 
         if not settings.cloud_enabled:
             raise GatewayDenied("Cloud access not authorized")
+        return snapshot.revision
 
 
 runtime_controls = RuntimeControls()

@@ -29,6 +29,7 @@ ALLOWED_MODEL = GEMINI_MODEL
 def run_inference(
     request: InferenceRequest,
     requested_model: str | None = None,
+    *, reauthorize=None,
 ) -> InferenceResponse:
 
     if os.getenv("AEGIS_CLOUD_ENABLED") != "1":
@@ -41,7 +42,7 @@ def run_inference(
             "Emergency stop is active"
         )
 
-    runtime_controls.require_cloud()
+    revision = runtime_controls.require_cloud()
 
     if request.approved is not True:
         raise GatewayDenied(
@@ -53,16 +54,40 @@ def run_inference(
         requested_model,
     )
 
+    # The existing Owner API, persistent quota and emergency stop remain authoritative.
+    if os.getenv("AEGIS_DISTRIBUTED_INFERENCE") == "1":
+        from aegis.distributed.inference_rpc import remote_inference
+
+        def recheck():
+            if reauthorize is None:
+                raise GatewayDenied("Owner session required")
+            reauthorize()
+            if runtime_controls.require_cloud() != revision:
+                raise GatewayDenied("Cloud settings changed")
+
+        recheck()
+        limiter.acquire()
+        recheck()
+        result = remote_inference(request.prompt_id, model, recheck=recheck)
+        recheck()
+        return InferenceResponse(model=model, message=result)
+
     provider = create_provider(
         ACTIVE_PROVIDER,
         model,
         factory=GeminiProvider,
     )
 
+    def check_revision():
+        if runtime_controls.require_cloud() != revision:
+            raise GatewayDenied("Cloud settings changed")
+
+    provider.before_send = check_revision
+
     def reserve_request():
-        runtime_controls.require_cloud()
+        check_revision()
         limiter.acquire()
-        runtime_controls.require_cloud()
+        check_revision()
 
     gateway = OutboundGateway(
         provider,
@@ -78,7 +103,7 @@ def run_inference(
         request.prompt_id
     )
 
-    runtime_controls.require_cloud()
+    check_revision()
 
     return InferenceResponse(
         model=model,
