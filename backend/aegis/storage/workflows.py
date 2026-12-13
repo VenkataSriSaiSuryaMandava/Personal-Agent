@@ -120,6 +120,12 @@ def create_workflow(user_id, request, path):
     target = canonical_id(request.target_id)
     request_key = canonical_id(request.request_key)
 
+    if (
+        request.expected_revision is not None
+        and request.workflow_type != "memory_context"
+    ):
+        raise ValueError("Unexpected target revision")
+
     input_field = (
         "source_id"
         if request.workflow_type in {
@@ -148,6 +154,26 @@ def create_workflow(user_id, request, path):
         if existing is not None:
             if existing["target_id"] != target:
                 raise WorkflowConflict()
+
+            if (
+                request.workflow_type == "memory_context"
+                and request.expected_revision is not None
+            ):
+                import json
+
+                step = connection.execute("""
+                    SELECT input_payload FROM workflow_steps
+                    WHERE user_id = ? AND run_id = ?
+                        AND step_key = 'initial'
+                """, (user_id, existing["id"])).fetchone()
+
+                if (
+                    step is None
+                    or json.loads(step["input_payload"]).get(
+                        "expected_revision"
+                    ) != request.expected_revision
+                ):
+                    raise WorkflowConflict()
 
             return dict(existing)
 
@@ -195,6 +221,13 @@ def create_workflow(user_id, request, path):
                 resolve_provider(target_row["provider"])
             except ValueError:
                 raise WorkflowNotFound() from None
+
+        if (
+            request.workflow_type == "memory_context"
+            and request.expected_revision is not None
+            and target_row["revision"] != request.expected_revision
+        ):
+            raise WorkflowConflict()
 
         parameters = {input_field: target}
 

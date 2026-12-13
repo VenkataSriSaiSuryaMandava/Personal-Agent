@@ -31,6 +31,7 @@ import {
 import "./AgentWorkflows.css";
 
 const LABELS: Record<WorkflowType, string> = {
+  memory_context: "Local memory context",
   company_summary: "Company intelligence",
   match_listing: "Job compatibility",
   refresh_source: "Discovery Agent",
@@ -81,6 +82,7 @@ export default function AgentWorkflows({
   const requestKey = useRef<{
     type: WorkflowType;
     target: string;
+    revision?: number;
     key: string;
   } | null>(null);
 
@@ -117,7 +119,9 @@ export default function AgentWorkflows({
         if (!active) return;
 
         setTargets(result);
-        setTarget(result[0]?.id ?? "");
+        setTarget(type === "memory_context"
+          ? ""
+          : result[0]?.id ?? "");
       })
       .catch(error => {
         if (active) {
@@ -183,14 +187,21 @@ export default function AgentWorkflows({
   async function create() {
     if (!target) return;
 
+    const selected = targets.find(row => row.id === target);
+    if (!selected) return;
+
+    const revision = selected.revision;
+
     if (
       !requestKey.current ||
       requestKey.current.type !== type ||
-      requestKey.current.target !== target
+      requestKey.current.target !== target ||
+      requestKey.current.revision !== revision
     ) {
       requestKey.current = {
         type,
         target,
+        revision,
         key: crypto.randomUUID(),
       };
     }
@@ -199,6 +210,7 @@ export default function AgentWorkflows({
       type,
       target,
       requestKey.current.key,
+      revision,
     );
 
     requestKey.current = null;
@@ -220,6 +232,7 @@ export default function AgentWorkflows({
         setTargets(result);
 
         setTarget(current =>
+          type === "memory_context" ? "" :
           result.some(row => row.id === current)
             ? current
             : result[0]?.id ?? ""
@@ -297,6 +310,11 @@ export default function AgentWorkflows({
                 Summarize cached company listings
               </option>
               {!guest && (
+                <option value="memory_context">
+                  Prepare selected local memory
+                </option>
+              )}
+              {!guest && (
                 <option value="refresh_source">
                   Discover jobs from a configured source
                 </option>
@@ -320,6 +338,9 @@ export default function AgentWorkflows({
                       ? "Unable to load targets"
                       : "No targets available"}
                 </option>
+              )}
+              {type === "memory_context" && targets.length > 0 && (
+                <option value="">Select a memory</option>
               )}
               {targets.map(row => (
                 <option key={row.id} value={row.id}>
@@ -345,8 +366,9 @@ export default function AgentWorkflows({
 
       {!targetLoading && !targetError && !targets.length && (
         <p className="muted">
-          Configure job sources and refresh listings
-          in the Career workspace first.
+          {type === "memory_context"
+            ? "Save or activate a memory in the Memory workspace first."
+            : "Configure job sources and refresh listings in the Career workspace first."}
         </p>
       )}
 
@@ -480,7 +502,17 @@ export default function AgentWorkflows({
                       </p>
                     )}
 
-                  {step.output && (
+                  {step.capability === "memory.context" && step.output && (
+                    <div role="status">
+                      <p>Local context preparation completed.</p>
+                      <p>Memory revision: {String(step.output.revision ?? "Unavailable")}</p>
+                      <p>Input bytes: {String(step.output.input_bytes ?? "Unavailable")}</p>
+                      <p>Serialized bytes: {String(step.output.serialized_bytes ?? "Unavailable")}</p>
+                      <p className="muted">No AI provider request was made by this workflow.</p>
+                    </div>
+                  )}
+
+                  {step.output && step.capability !== "memory.context" && (
                     <details>
                       <summary>Inspect stored result</summary>
                       <pre>

@@ -773,3 +773,91 @@ def test_discovery_guest_creation_denied(
             ),
             path,
         )
+
+
+def test_memory_revision_contract():
+    request = WorkflowCreate(
+        workflow_type="memory_context",
+        target_id=str(uuid4()),
+        request_key=str(uuid4()),
+        expected_revision=2,
+    )
+    assert request.expected_revision == 2
+
+
+@pytest.mark.parametrize("revision", [0, -1, True, "2"])
+def test_invalid_memory_revision_rejected(revision):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        WorkflowCreate(
+            workflow_type="memory_context",
+            target_id=str(uuid4()),
+            request_key=str(uuid4()),
+            expected_revision=revision,
+        )
+
+
+def test_revision_rejected_for_unrelated_workflow(workflow_database):
+    path, source_id = workflow_database
+
+    request = WorkflowCreate(
+        workflow_type="company_summary",
+        target_id=source_id,
+        request_key=str(uuid4()),
+        expected_revision=1,
+    )
+
+    with pytest.raises(ValueError, match="Unexpected target revision"):
+        storage.create_workflow(1, request, path)
+
+
+def test_memory_workflow_revision_pinning(workflow_database):
+    from aegis.schemas.workspaces import WorkspaceRecord
+    from aegis.storage import workspaces
+
+    path, _ = workflow_database
+
+    record = workspaces.create_record(
+        1, "memory",
+        WorkspaceRecord(
+            title="Synthetic test memory",
+            detail="Test",
+            notes="Synthetic fixture only",
+            status="active",
+            priority="normal",
+            reference="",
+            scheduled_at="",
+        ),
+        path,
+    )
+
+    def request(revision, key=None):
+        return WorkflowCreate(
+            workflow_type="memory_context",
+            target_id=record["id"],
+            request_key=key or str(uuid4()),
+            expected_revision=revision,
+        )
+
+    with pytest.raises(storage.WorkflowConflict):
+        storage.create_workflow(
+            1, request(record["revision"] + 1), path,
+        )
+
+    original = request(record["revision"])
+
+    first = storage.create_workflow(1, original, path)
+    retry = storage.create_workflow(1, original, path)
+
+    assert first["id"] == retry["id"]
+
+    with pytest.raises(storage.WorkflowConflict):
+        storage.create_workflow(
+            1,
+            request(
+                record["revision"] + 1,
+                str(original.request_key),
+            ),
+            path,
+        )

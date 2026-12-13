@@ -64,3 +64,72 @@ def test_denied_content_not_sent_to_worker(monkeypatch):
 def test_escaping_at_budget():
     p=payload('a', [{'user':'b','assistant':'\x01'*15998}])
     assert json.loads(host.assemble_context(p))['history'][0]['assistant']==p.history[0].assistant
+
+
+def test_memory_context_rejects_oversized_selection(monkeypatch):
+    from aegis.services.agents import memory
+
+    monkeypatch.setattr(
+        memory, "selected",
+        lambda *args: {"title": "x" * 4001},
+    )
+    worker = Mock()
+    monkeypatch.setattr(memory, "invoke", worker)
+
+    with pytest.raises(ValueError):
+        memory.prepare(1, object(), None)
+
+    worker.assert_not_called()
+
+
+def test_memory_context_rejects_worker_mismatch(monkeypatch):
+    from aegis.services.agents import memory
+
+    monkeypatch.setattr(
+        memory, "selected",
+        lambda *args: {"title": "Synthetic memory"},
+    )
+    monkeypatch.setattr(
+        memory, "invoke",
+        lambda *args: {"transcript": "unexpected"},
+    )
+
+    with pytest.raises(RuntimeError, match="response mismatch"):
+        memory.prepare(1, object(), None)
+
+
+def test_memory_context_rejects_changed_record(monkeypatch):
+    from aegis.services.agents import memory
+
+    selection = Mock(side_effect=[
+        {"title": "Original synthetic memory"},
+        {"title": "Changed synthetic memory"},
+    ])
+
+    monkeypatch.setattr(memory, "selected", selection)
+    monkeypatch.setattr(
+        memory, "invoke",
+        lambda skill, arguments: server.assemble(arguments),
+    )
+
+    with pytest.raises(LookupError):
+        memory.prepare(1, object(), None)
+
+
+def test_memory_context_returns_validated_projection(monkeypatch):
+    from aegis.services.agents import memory
+
+    monkeypatch.setattr(
+        memory, "selected",
+        lambda *args: {"title": "Synthetic memory"},
+    )
+    monkeypatch.setattr(
+        memory, "invoke",
+        lambda skill, arguments: server.assemble(arguments),
+    )
+
+    result = memory.prepare(1, object(), None)
+
+    assert result["input_bytes"] > 0
+    assert result["serialized_bytes"] > 0
+    assert "Synthetic memory" in result["transcript"]

@@ -100,7 +100,10 @@ class OutboundGateway:
 
         return self._complete_prompt(prompt.text)
 
-    def complete_reviewed(self, prompt: str, classification: DataClass) -> str:
+    def complete_reviewed(
+        self, prompt: str, classification: DataClass,
+        *, retry_503=True,
+    ) -> str:
         """Only the owner-reviewed conversation service may call this entry point."""
         if not self._context.cloud_enabled or self._context.demo_mode:
             raise GatewayDenied("Reviewed conversation unavailable")
@@ -112,9 +115,12 @@ class OutboundGateway:
         ))
         if decision.decision is not Decision.ALLOW:
             raise GatewayDenied(decision.reason)
-        return self._complete_prompt(prompt, retry_503=True)
+        return self._complete_prompt(prompt, retry_503=retry_503)
 
-    def complete_public_job(self, evidence, schema, instructions):
+    def complete_public_job(
+        self, evidence, schema, instructions,
+        *, retry_503=True,
+    ):
         """Controlled entry point for a server-built public job evidence prompt."""
         decision = evaluate(Request(
             action=Action.CLOUD_INFERENCE,
@@ -125,7 +131,59 @@ class OutboundGateway:
         ))
         if not self._context.cloud_enabled or decision.decision is not Decision.ALLOW:
             raise GatewayDenied("Public job analysis unavailable")
-        return self._complete_prompt(evidence, retry_503=True, schema=schema, instructions=instructions)
+        return self._complete_prompt(
+            evidence,
+            retry_503=retry_503,
+            schema=schema,
+            instructions=instructions,
+        )
+
+    def complete_dispatched_candidate(
+        self,
+        prompt,
+        *,
+        confirm_consent,
+    ):
+        """Internal transport entry point.
+
+        Requires a live, request-bound Owner consent callback.
+        Does not authorize generic private cloud inference.
+        """
+
+        from aegis.services import candidate_ai as candidate
+        from aegis.distributed.inference_contract import validate_payload
+
+        if (
+            not self._context.cloud_enabled
+            or not self._context.scoped_grant
+            or self._context.emergency_stop
+            or self._context.demo_mode
+            or self._before_request is None
+            or not callable(confirm_consent)
+        ):
+            raise GatewayDenied(
+                "Candidate processing unavailable"
+            )
+
+        validate_payload(
+            "candidate_match_v1",
+            "personal",
+            {"prompt": prompt},
+        )
+
+        # The existing provider.before_send callback must
+        # independently confirm the same single-use grant.
+        if self._provider.before_send is not confirm_consent:
+            raise GatewayDenied(
+                "Live candidate consent required"
+            )
+
+        return self._complete_prompt(
+            prompt,
+            schema=candidate.RESPONSE_SCHEMA,
+            instructions=candidate.INSTRUCTIONS,
+            retry_503=False,
+        )
 
     def complete_candidate_match(self, path, user_id, token, challenge, digest, *, approved, clock):
         """Narrow candidate-only route. Claim exact reviewed data before any provider call.

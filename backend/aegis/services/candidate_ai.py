@@ -235,6 +235,101 @@ def validate_result(response, s):
 def execute(path, user_id, token, challenge, digest, *, approved, clock=time.time):
     if approved is not True or not terms_enabled():
         raise CandidateDenied("Candidate consent or provider terms review required")
+    if os.getenv("AEGIS_DISTRIBUTED_INFERENCE") == "1":
+        from aegis.distributed.dynamic_inference import remote_reviewed
+
+        selected = claim(
+            path,
+            user_id,
+            token,
+            challenge,
+            digest,
+            approved=approved,
+            clock=clock,
+        )
+
+        started = time.monotonic()
+        response = None
+
+        def recheck():
+            check_after_claim(
+                path,
+                user_id,
+                token,
+                selected,
+                clock=clock,
+                challenge=challenge,
+            )
+
+        try:
+            recheck()
+
+            if time.monotonic() - started > 5:
+                raise CandidateDenied(
+                    "Candidate dispatch deadline exceeded"
+                )
+
+            def check_dispatch():
+                recheck()
+
+                if time.monotonic() - started > 5:
+                    raise CandidateDenied(
+                        "Candidate dispatch deadline exceeded"
+                    )
+
+            # The remote client also checks authorization
+            # after receiving the response. Use a separate
+            # bounded lifetime for that final check.
+            response = remote_reviewed(
+                PURPOSE,
+                "personal",
+                selected.model,
+                selected.prompt,
+                recheck=recheck,
+                dispatch_recheck=check_dispatch,
+            )
+
+            if time.monotonic() - started > 35:
+                raise CandidateDenied(
+                    "Candidate response deadline exceeded"
+                )
+
+            recheck()
+
+            result = validate_result(
+                response,
+                selected,
+            )
+
+        except Exception:
+            finish(
+                path,
+                challenge,
+                "failed",
+                getattr(response, "usage", None),
+            )
+            raise
+
+        finish(
+            path,
+            challenge,
+            "completed",
+            response.usage,
+        )
+
+        return {
+            "assessment": result,
+            "model": selected.model,
+            "usage": response.usage,
+            "purpose": PURPOSE,
+            "digest": selected.digest,
+            "resume_id": selected.resume_id,
+            "resume_revision": selected.resume_revision,
+            "job_id": selected.job_id,
+            "job_revision": selected.job_revision,
+            "status": "unverified_ai_assessment",
+        }
+
     provider = create_provider(requested_model=resolve_model())
     gateway = OutboundGateway(provider, GatewayContext(cloud_enabled=True, scoped_grant=True))
     return gateway.complete_candidate_match(path, user_id, token, challenge, digest, approved=approved, clock=clock)

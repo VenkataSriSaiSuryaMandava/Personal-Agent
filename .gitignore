@@ -75,3 +75,17 @@ test-results/
 .DS_Store
 .vscode/
 .idea/
+
+# Reviewed application source exception.
+# Private runtime memory directories remain ignored.
+!/frontend/src/app/api/agent/workspaces/memory/
+/frontend/src/app/api/agent/workspaces/memory/*
+!/frontend/src/app/api/agent/workspaces/memory/context/
+/frontend/src/app/api/agent/workspaces/memory/context/*
+!/frontend/src/app/api/agent/workspaces/memory/context/route.ts
+
+# Explicit source-only exceptions for internal memory APIs.
+!/frontend/src/app/api/agent/workspaces/memory/internal/
+!/frontend/src/app/api/agent/workspaces/memory/internal/route.ts
+!/frontend/src/app/api/agent/workspaces/memory/recall/
+!/frontend/src/app/api/agent/workspaces/memory/recall/route.ts

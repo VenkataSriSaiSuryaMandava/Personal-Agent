@@ -67,6 +67,33 @@ def run_conversation(payload: ConversationRequest, *, reauthorize=None) -> Conve
     prompt = FORMAT_INSTRUCTIONS + "\nConversation transcript (JSON):\n" + transcript
     model = resolve_model(ACTIVE_PROVIDER)
 
+    if os.getenv("AEGIS_DISTRIBUTED_INFERENCE") == "1":
+        from aegis.distributed.dynamic_inference import (
+            remote_reviewed,
+        )
+
+        if reauthorize is None:
+            raise GatewayDenied("Owner session required")
+
+        recheck()
+        limiter.acquire()
+        recheck()
+
+        response = remote_reviewed(
+            "reviewed_conversation",
+            classification.value,
+            model,
+            prompt,
+            recheck=recheck,
+        )
+
+        recheck()
+
+        return ConversationResponse(
+            model=model,
+            message=response.text,
+        )
+
     provider = create_provider(
         ACTIVE_PROVIDER,
         model,
