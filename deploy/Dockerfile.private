@@ -69,6 +69,10 @@ RUN mkdir -p \
     && chmod 700 \
     "/home/aegis/Library/Application Support/AegisAI"
 
+RUN mkdir -p /context-ipc /dispatch /rpc-config /rpc-client /rpc-state /rpc-control \
+    && chown aegis:aegis /context-ipc /dispatch /rpc-config /rpc-client /rpc-state /rpc-control \
+    && chmod 700 /context-ipc /dispatch /rpc-config /rpc-client /rpc-state /rpc-control
+
 USER aegis
 
 EXPOSE 8000
