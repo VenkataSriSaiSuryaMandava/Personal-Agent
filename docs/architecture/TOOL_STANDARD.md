@@ -1,0 +1,2 @@
+# Tool contracts
+Stable namespaced identifier and version; strict input/output schemas; owning service; action and data classification; Owner/Guest policy; required consent/approval; idempotency and retry rules; deadline and output size. Registry is not authorization. Validate at both gateway and service. Preserve existing capability contracts until compatible replacement is verified. No tool may accept a caller-supplied database path or arbitrary credential.

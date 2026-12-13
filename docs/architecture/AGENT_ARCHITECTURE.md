@@ -1,0 +1,2 @@
+# Agent execution
+Understand objective, retrieve minimum authorized context, select skill and tools, plan bounded steps, execute, verify evidence, persist outcome. Deterministic routing first; model planning only when needed. Persist run and step state before side effects. Enforce max steps, deadline, token budget and cancellation. Reauthorize at execution, not only planning. Pause for approvals. Unknown external outcomes require reconciliation, never blind retry. Existing workflow registry and execution are the migration baseline, not a second competing engine.

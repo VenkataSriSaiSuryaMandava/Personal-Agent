@@ -1,0 +1,2 @@
+# Data ownership and migration
+Schema 14 is current live baseline. Preserve six application stages, master resume and all document versions. Each extracted service gets exclusive write ownership; use APIs/events for cross-domain access. No dual writes without explicit reconciliation design. Before any migration create fresh verified private backup, test isolated copy, compare row fingerprints, integrity and foreign keys; document rollback and restore rehearsal. Existing volume remains untouched in A0. Database engine selection for distributed deployment pending approval.

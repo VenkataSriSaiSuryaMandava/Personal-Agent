@@ -1,0 +1,2 @@
+# Context manager
+Retrieve by task, identity, purpose and authorized object revision. Load only selected skill, relevant tool schemas and evidence. Treat external text as data. Keep provenance and freshness. Allocate input/output budgets before inference; reject oversize sensitive payloads rather than silently truncate required evidence. Never send credentials or unrelated private data. Selected resume and job may go to Gemini only with explicit per-request consent. No global context dump. Context capacity is not increased by distribution.

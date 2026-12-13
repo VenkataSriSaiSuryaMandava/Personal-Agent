@@ -1,0 +1,2 @@
+# Efficiency
+Measure provider-reported input/output tokens, calls, latency, cache hits, task success and cost where pricing is verified. Baseline before extraction and compare same synthetic tasks after. Use deterministic operations, progressive skill loading, scoped retrieval, bounded planning and versioned result reuse. No guaranteed savings. Do not log raw prompts or private payloads. Track RAM, disk and database bytes separately from tokens.

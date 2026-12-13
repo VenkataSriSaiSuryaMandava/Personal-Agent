@@ -1,0 +1,2 @@
+# MCP
+Use MCP adapters at interoperability boundaries, not for every internal call. Host discovers only allowlisted, version-pinned tools; validate schemas and server identity. Remote descriptions/results are untrusted. No automatic installation, arbitrary command execution, token passthrough or credential exposure. External servers receive only authorized minimal payload. Separate read and write tools; enforce authorization at target service. No public MCP access by default. Transport and SDK selection pending approval and threat review.

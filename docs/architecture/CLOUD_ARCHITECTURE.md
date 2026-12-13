@@ -1,0 +1,2 @@
+# Cloud Owner release gate
+Compare single-host private deployment of distributed services, managed container hosting and other approved options. Evaluate monthly cost, RAM, persistent storage, encrypted backups, restore time, uptime, TLS, identity, service isolation and operational burden. Same UI and approved source for local/cloud; public Guest cannot reach Owner data. No provider, broker, paid service or remote exposure approved by this document. Obtain explicit approval before provisioning.

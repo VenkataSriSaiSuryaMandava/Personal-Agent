@@ -1,0 +1,2 @@
+# Events and durable execution
+Versioned event envelope: event ID, type, version, producer, timestamp, correlation ID, scoped subject and minimal payload. Transactional outbox and consumer deduplication; assume at-least-once delivery. No private document bodies in events. Bounded retries, dead-letter review and reconciliation for ambiguous external effects. Broker selection pending measured requirements and approval. Scheduler leases must survive restart and prevent duplicate execution.
