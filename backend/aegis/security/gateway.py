@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from aegis.models.base import ModelProvider
+from aegis.models.gemini import InvalidStructuredResponse
 from aegis.security.runtime_policy import ai_enabled
 from aegis.policy import (
     Action,
@@ -113,11 +114,65 @@ class OutboundGateway:
             raise GatewayDenied(decision.reason)
         return self._complete_prompt(prompt, retry_503=True)
 
+    def complete_public_job(self, evidence, schema, instructions):
+        """Controlled entry point for a server-built public job evidence prompt."""
+        decision = evaluate(Request(
+            action=Action.CLOUD_INFERENCE,
+            data=DataClass.PUBLIC,
+            scoped_grant=self._context.scoped_grant,
+            stopped=self._context.emergency_stop,
+            demo=self._context.demo_mode,
+        ))
+        if not self._context.cloud_enabled or decision.decision is not Decision.ALLOW:
+            raise GatewayDenied("Public job analysis unavailable")
+        return self._complete_prompt(evidence, retry_503=True, schema=schema, instructions=instructions)
+
+    def complete_candidate_match(self, path, user_id, token, challenge, digest, *, approved, clock):
+        """Narrow candidate-only route. Claim exact reviewed data before any provider call.
+
+        This is not a generic private-data permission. No retry after a claim.
+        """
+        from aegis.services import candidate_ai as candidate
+
+        if (not self._context.cloud_enabled or not self._context.scoped_grant
+                or self._context.emergency_stop or self._context.demo_mode
+                or self._before_request is not None):
+            raise GatewayDenied("Candidate processing unavailable")
+        snapshot = candidate.claim(path, user_id, token, challenge, digest,
+                                   approved=approved, clock=clock)
+        started = time.monotonic()
+        response = None
+        try:
+            def check_dispatch():
+                candidate.check_after_claim(path, user_id, token, snapshot, clock=clock, challenge=challenge)
+                if time.monotonic() - started > 5:
+                    raise ProviderTimedOut("Candidate dispatch deadline exceeded")
+
+            check_dispatch()
+            self._provider.before_send = check_dispatch
+            response = self._complete_prompt(snapshot.prompt, schema=candidate.RESPONSE_SCHEMA,
+                                             instructions=candidate.INSTRUCTIONS)
+            if time.monotonic() - started > 35:
+                raise ProviderTimedOut("Candidate request deadline exceeded")
+            candidate.check_after_claim(path, user_id, token, snapshot, clock=clock)
+            result = candidate.validate_result(response, snapshot)
+        except Exception:
+            candidate.finish(path, challenge, "failed", getattr(response, "usage", None))
+            raise
+        candidate.finish(path, challenge, "completed", response.usage)
+        return {"assessment": result, "model": snapshot.model, "usage": response.usage,
+                "purpose": candidate.PURPOSE, "digest": snapshot.digest,
+                "resume_id": snapshot.resume_id, "resume_revision": snapshot.resume_revision,
+                "job_id": snapshot.job_id, "job_revision": snapshot.job_revision,
+                "status": "unverified_ai_assessment"}
+
     def _complete_prompt(
         self,
         prompt: str,
         retry_503: bool = False,
-    ) -> str:
+        schema: dict | None = None,
+        instructions: str | None = None,
+    ):
 
         attempts = 2 if retry_503 else 1
         started = time.monotonic()
@@ -135,7 +190,11 @@ class OutboundGateway:
                 self._before_request()
 
             try:
-                response = self._provider.complete(prompt)
+                response = (self._provider.complete(prompt) if schema is None else
+                            self._provider.complete_structured(prompt, schema, instructions))
+
+            except (GatewayDenied, InvalidStructuredResponse, ProviderTimedOut):
+                raise
 
             except urllib.error.HTTPError as error:
                 status = error.code
@@ -195,13 +254,16 @@ class OutboundGateway:
                     "AI provider request failed"
                 ) from None
 
+            text = response if schema is None else getattr(response, "text", None)
             if (
-                not isinstance(response, str)
-                or not response.strip()
-                or len(response) > 20000
+                not isinstance(text, str)
+                or not text.strip()
+                or len(text) > 20000
             ):
                 logger.warning("Invalid provider response")
 
+                if schema is not None:
+                    raise InvalidStructuredResponse("Invalid structured response")
                 raise ProviderUnavailable(
                     "Invalid provider response"
                 )

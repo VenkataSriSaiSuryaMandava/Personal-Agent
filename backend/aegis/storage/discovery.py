@@ -35,7 +35,7 @@ def list_sources(user_id, path=DATABASE_PATH):
                 last_success_at, last_result
             FROM job_sources
             WHERE user_id = ?
-                AND provider != 'manual'
+                AND provider != 'manual' AND import_only = 0
             ORDER BY company COLLATE NOCASE, id
         """, (user_id,)).fetchall()
 
@@ -54,7 +54,7 @@ def get_source(
                 last_success_at, last_result
             FROM job_sources
             WHERE user_id = ? AND id = ?
-                AND provider != 'manual'
+                AND provider != 'manual' AND import_only = 0
         """, (user_id, identifier)).fetchone()
 
         if row is None:
@@ -94,11 +94,8 @@ def create_source(
                 AND provider != 'manual'
         """, (user_id,)).fetchone()[0]
 
-        if count >= MAX_SOURCES:
-            raise SourceConflict("Source limit reached")
-
         existing = c.execute("""
-            SELECT id FROM job_sources
+            SELECT id, import_only, revision FROM job_sources
             WHERE user_id = ?
             AND provider = ?
             AND board = ?
@@ -109,27 +106,74 @@ def create_source(
         )).fetchone()
 
         if existing:
-            raise SourceConflict("Board already configured")
-
-        c.execute("""
-            INSERT INTO job_sources (
-                id, user_id, provider, board,
-                company, enabled,
-                created_at, updated_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """, (
-            identifier,
-            user_id,
-            source.provider,
-            source.board,
-            source.company,
-            int(source.enabled),
-            now,
-            now,
-        ))
+            if not existing["import_only"]:
+                raise SourceConflict("Board already configured")
+            check_revision(existing, existing["revision"])
+            identifier = existing["id"]
+            c.execute("""
+                UPDATE job_sources SET import_only = 0, company = ?,
+                    enabled = ?, revision = revision + 1,
+                    updated_at = ?, last_success_at = NULL,
+                    last_attempt_at = NULL, last_result = 'never'
+                WHERE user_id = ? AND id = ?
+            """, (source.company, int(source.enabled), now, user_id, identifier))
+        elif count >= MAX_SOURCES:
+            raise SourceConflict("Source limit reached")
+        else:
+            c.execute("""
+                INSERT INTO job_sources (
+                    id, user_id, provider, board,
+                    company, enabled,
+                    created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """, (
+                identifier,
+                user_id,
+                source.provider,
+                source.board,
+                source.company,
+                int(source.enabled),
+                now,
+                now,
+            ))
 
     return get_source(user_id, identifier, path)
+
+
+def initialize_catalog_sources(user_id, entries, path=DATABASE_PATH):
+    """Seed an empty discovery configuration without changing existing rows."""
+    sources = [JobSourceInput.model_validate(item.model_dump()) for item in entries]
+    if len(sources) > 3 or any(
+        not source.enabled or source.provider not in {"greenhouse", "lever", "ashby"}
+        for source in sources
+    ):
+        raise ValueError("Invalid initial discovery sources")
+    now = int(time.time())
+    added = 0
+    with connect(path) as c:
+        c.execute("BEGIN IMMEDIATE")
+        existing = c.execute("""
+            SELECT provider, board, import_only FROM job_sources
+            WHERE user_id = ? AND provider != 'manual'
+        """, (user_id,)).fetchall()
+        if any(not row["import_only"] for row in existing):
+            return 0
+        known = {(row["provider"], row["board"]) for row in existing}
+        for source in sources:
+            key = (source.provider, source.board)
+            if key in known or len(known) >= MAX_SOURCES:
+                continue
+            c.execute("""
+                INSERT INTO job_sources (
+                    id, user_id, provider, board, company, enabled,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+            """, (str(uuid4()), user_id, source.provider, source.board,
+                  source.company, now, now))
+            known.add(key)
+            added += 1
+    return added
 
 
 def check_revision(row, expected_revision):
@@ -169,7 +213,7 @@ def update_source(
 
         row = c.execute("""
             SELECT * FROM job_sources
-            WHERE user_id = ? AND id = ?
+            WHERE user_id = ? AND id = ? AND import_only = 0
         """, (user_id, identifier)).fetchone()
 
         if row is None:
@@ -222,7 +266,7 @@ def delete_source(
         row = c.execute("""
             SELECT revision FROM job_sources
             WHERE user_id = ? AND id = ?
-                AND provider != 'manual'
+                AND provider != 'manual' AND import_only = 0
         """, (user_id, identifier)).fetchone()
 
         if row is None:
@@ -287,7 +331,7 @@ def cache_snapshot(
 
         check_revision(source, expected_revision)
 
-        if source["provider"] == "manual":
+        if source["import_only"] or source["provider"] == "manual":
             raise SourceConflict(
                 "Manual imports cannot be refreshed"
             )
@@ -540,6 +584,7 @@ def list_jobs(
     industry="",
     limit=50,
     offset=0,
+    resume_candidate=None,
 ):
     from aegis.schemas.discovery import CACHE_TTL
     from aegis.services.job_import import recognized_identity
@@ -686,6 +731,13 @@ def list_jobs(
             deterministic=True,
         )
 
+        c.create_function(
+            "aegis_resume_candidate", 4,
+            resume_candidate or (lambda *_: True),
+            deterministic=True,
+        )
+        resume_search = resume_candidate is not None
+
         c.execute("BEGIN")
 
         rows = c.execute("""
@@ -693,6 +745,7 @@ def list_jobs(
             SELECT
                 j.id, j.source_id, j.external_id,
                 j.title, j.location, j.department,
+                CASE WHEN ? THEN j.description END AS description,
                 j.employment_type, j.work_mode,
                 j.posting_url, j.apply_url,
                 j.published_at, j.first_seen_at,
@@ -702,18 +755,18 @@ def list_jobs(
                 ) AS company,
                 s.company AS source_company,
                 s.provider, s.board,
-                s.last_success_at, s.last_result,
+                (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) AS last_success_at, s.last_result,
                 a.application_id,
                 CASE
-                    WHEN s.last_success_at IS NULL
-                        OR s.last_success_at <= ?
-                        OR s.last_success_at > ?
+                    WHEN (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) IS NULL
+                        OR (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) <= ?
+                        OR (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) > ?
                         OR (
                             s.provider IN (
                                 'smartrecruiters', 'jobicy',
                                 'remoteok', 'wwr'
                             )
-                            AND j.last_seen_at < s.last_success_at
+                            AND j.last_seen_at < (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END)
                         )
                     THEN 1 ELSE 0
                 END AS rank_stale,
@@ -733,7 +786,13 @@ def list_jobs(
             WHERE j.user_id = ?
                 AND j.is_open = 1
                 AND s.enabled = 1
-                AND (? = 0 OR aegis_us_eligible(j.location))
+                AND (
+                    ? = 0 OR aegis_us_eligible(j.location)
+                    OR (? = 0 AND (s.provider = 'manual' OR s.import_only = 1))
+                )
+                AND (NOT ? OR aegis_resume_candidate(
+                    j.title, j.description, j.work_mode, j.employment_type
+                ))
                 AND (? = '' OR instr(lower(j.title), ?) > 0)
                 AND (
                     ? = '' OR instr(lower(COALESCE(
@@ -762,23 +821,23 @@ def list_jobs(
                     ? = 'all'
                     OR (
                         ? = 'fresh'
-                        AND s.last_success_at IS NOT NULL
-                        AND s.last_success_at > ?
-                        AND s.last_success_at <= ?
+                        AND (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) IS NOT NULL
+                        AND (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) > ?
+                        AND (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) <= ?
                         AND (
                             s.provider NOT IN ('smartrecruiters', 'jobicy', 'remoteok', 'wwr')
-                            OR j.last_seen_at >= s.last_success_at
+                            OR j.last_seen_at >= (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END)
                         )
                     )
                     OR (
                         ? = 'stale'
                         AND (
-                            s.last_success_at IS NULL
-                            OR s.last_success_at <= ?
-                            OR s.last_success_at > ?
+                            (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) IS NULL
+                            OR (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) <= ?
+                            OR (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END) > ?
                             OR (
                                 s.provider IN ('smartrecruiters', 'jobicy', 'remoteok', 'wwr')
-                                AND j.last_seen_at < s.last_success_at
+                                AND j.last_seen_at < (CASE WHEN s.import_only = 1 THEN j.last_seen_at ELSE s.last_success_at END)
                             )
                         )
                     )
@@ -864,7 +923,7 @@ def list_jobs(
                 GROUP BY g.group_key
             ),
             classified AS (
-                SELECT grouped.*,
+                SELECT grouped.*, conflicts.application_count,
                     CASE
                         WHEN conflicts.application_count > 1
                         THEN json_array(
@@ -903,7 +962,7 @@ def list_jobs(
             )
             SELECT *
             FROM ranked
-            WHERE duplicate_rank = 1
+            WHERE duplicate_rank = 1 AND (NOT ? OR application_count = 0)
             ORDER BY
                 COALESCE(
                     published_at, first_seen_at
@@ -911,9 +970,9 @@ def list_jobs(
                 id DESC
             LIMIT ? OFFSET ?
         """, (
-            now - CACHE_TTL, now,
+            resume_search, now - CACHE_TTL, now,
             user_id,
-            int(us_only),
+            int(us_only), resume_search, resume_search,
             role, role,
             company, company,
             experience,
@@ -929,7 +988,7 @@ def list_jobs(
             query,
             user_id,
             user_id,
-            limit + 1, offset,
+            resume_search, limit + 1, offset,
         )).fetchall()
 
     jobs = []
@@ -940,6 +999,9 @@ def list_jobs(
         item.pop("group_key")
         item.pop("display_group")
         item.pop("duplicate_rank")
+        item.pop("application_count")
+        if not resume_search:
+            item.pop("description")
 
         item["association_conflict"] = bool(
             item["association_conflict"]
@@ -988,8 +1050,9 @@ def get_job(user_id, identifier, path=DATABASE_PATH):
                     NULLIF(j.employer_name, ''), s.company
                 ) AS company,
                 s.company AS source_company,
-                s.provider, s.board,
-                s.last_success_at, s.last_result,
+                s.provider, s.board, s.import_only,
+                CASE WHEN s.import_only = 1 THEN j.last_seen_at
+                    ELSE s.last_success_at END AS last_success_at, s.last_result,
                 a.application_id
             FROM job_listings j
             JOIN job_sources s
@@ -1007,6 +1070,9 @@ def get_job(user_id, identifier, path=DATABASE_PATH):
 
         if row is None:
             raise SourceNotFound()
+
+        from aegis.storage.job_intelligence import get_intelligence
+        intelligence = get_intelligence(c, user_id, identifier, row["description"])
 
         related = c.execute("""
             SELECT
@@ -1236,6 +1302,11 @@ def get_job(user_id, identifier, path=DATABASE_PATH):
 
     result = dict(row)
 
+    if intelligence is not None:
+        from aegis.services.public_job_intelligence import assessment_text
+        result["intelligence"] = intelligence
+        result["assessment_description"] = assessment_text(result["description"], intelligence)
+
     result["association_conflict"] = (
         historical_limit or len(application_ids) > 1
     )
@@ -1349,7 +1420,19 @@ def get_job(user_id, identifier, path=DATABASE_PATH):
     )
     result.pop("user_id")
 
-    if result["provider"] == "manual":
+    result["import_origin"] = (
+        "web"
+        if result["provider"] == "manual"
+        and result["board"] == "web-imports"
+        else "manual"
+        if result["provider"] == "manual"
+        else "provider"
+    )
+
+    if (
+        result["provider"] == "manual"
+        and result["board"] == "imports"
+    ):
         from aegis.services.job_import import (
             manual_edit_token,
         )
@@ -1615,7 +1698,10 @@ def save_job(user_id, identifier, path=DATABASE_PATH):
         if not existing:
             notes = (
                 (
-                    "User-provided job information"
+                    "Retrieved from public job webpage"
+                    if job["provider"] == "manual"
+                    and job["board"] == "web-imports"
+                    else "User-provided job information"
                     if job["provider"] == "manual"
                     else "Discovered via " + job["provider"]
                 )

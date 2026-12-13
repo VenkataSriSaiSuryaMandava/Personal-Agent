@@ -1,3 +1,5 @@
+import os
+
 from fastapi import APIRouter, HTTPException, Request, Depends
 
 from aegis.api.auth import require_owner
@@ -60,6 +62,14 @@ def inference(
 
     try:
 
+        if os.getenv("AEGIS_DISTRIBUTED_INFERENCE") == "1":
+            owner = require_owner(request)
+
+            def reauthorize():
+                if require_owner(request) != owner:
+                    raise GatewayDenied("Owner changed")
+
+            return run_inference(payload, reauthorize=reauthorize)
         return run_inference(payload)
 
     except RateLimitExceeded:

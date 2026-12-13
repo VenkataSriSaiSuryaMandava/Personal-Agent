@@ -212,7 +212,7 @@ def summarize(dimensions):
     )
 
 
-def qualification_dimension(name, importance, evidence):
+def qualification_dimension(name, importance, evidence, *, resume_only=False):
     relevant = [
         item for item in evidence
         if item.importance == importance
@@ -222,6 +222,15 @@ def qualification_dimension(name, importance, evidence):
         return dimension(
             name, "unknown",
             "No unambiguous skills identified in this category.",
+        )
+
+    if resume_only:
+        mentions = sum(item.status == "resume_mention" for item in relevant)
+        return dimension(
+            name, "matched" if mentions else "mismatch",
+            f"The active resume mentions {mentions} of "
+            f"{len(relevant)} identified skills.",
+            round(100 * mentions / len(relevant)),
         )
 
     declared = sum(
@@ -246,14 +255,20 @@ def qualification_dimension(name, importance, evidence):
     )
 
 
+
 def match_job(
     profile: CareerProfile,
     job: JobListing,
     resume_text: str = "",
+    *,
+    resume_only: bool = False,
 ):
     profile = CareerProfile.model_validate(
         profile.model_dump()
     )
+
+    if resume_only:
+        profile = profile.model_copy(update={"skills": []})
 
     job = JobListing.model_validate(
         job.model_dump()
@@ -273,10 +288,10 @@ def match_job(
 
     dimensions = [
         qualification_dimension(
-            "required_skills", "required", evidence,
+            "required_skills", "required", evidence, resume_only=resume_only,
         ),
         qualification_dimension(
-            "preferred_skills", "preferred", evidence,
+            "preferred_skills", "preferred", evidence, resume_only=resume_only,
         ),
         phrase_preference(
             "target_role",
@@ -309,6 +324,11 @@ def match_job(
 
     # Metadata alone cannot establish qualification
     # compatibility, even with sufficient preference evidence.
+    if resume_only and not any(
+        item.importance in {"required", "preferred"} for item in evidence
+    ):
+        updates["score"] = None
+
     if not job.description.strip():
         updates["score"] = None
         updates["limitations"] = [

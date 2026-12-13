@@ -250,6 +250,7 @@ def test_migration_failure_rolls_back(
         c.execute("DROP TABLE application_documents")
         c.execute("DROP TABLE job_import_references")
         c.execute("DROP TABLE discovery_provider_throttle")
+        c.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         c.execute("PRAGMA user_version = 6")
 
     with pytest.raises(sqlite3.OperationalError):

@@ -28,6 +28,7 @@ from aegis.schemas.workflows import (
 
 from aegis.security.request_storage import request_database
 
+from aegis.services.agents.memory import metrics
 from aegis.services.agents.execution import (
     execute_workflow,
     WorkflowBusy,
@@ -142,6 +143,7 @@ def discovery_handler(
 
 
 HANDLERS = {
+    "memory.context": metrics,
     "career.company_summary": company_handler,
     "career.match_listing": match_handler,
 }

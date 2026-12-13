@@ -385,6 +385,8 @@ def test_v5_to_v6_preserves_records(
 
     # Reconstruct schema v5 in an isolated test database.
     with connect(path) as connection:
+        # Remove schema 13 before historical migration.
+        connection.execute("DROP TABLE submission_approvals")
         connection.execute("DROP TABLE IF EXISTS application_documents")
         connection.execute("DROP TABLE IF EXISTS job_import_references")
         connection.execute("DROP TABLE IF EXISTS discovery_provider_throttle")
@@ -411,6 +413,7 @@ def test_v5_to_v6_preserves_records(
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute(
             "PRAGMA user_version = 5"
         )
@@ -430,7 +433,7 @@ def test_v5_to_v6_preserves_records(
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 15
 
         assert connection.execute(
             "PRAGMA integrity_check"

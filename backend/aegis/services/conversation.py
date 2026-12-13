@@ -1,6 +1,6 @@
-import json
 import os
 
+from aegis.distributed.context_host import assemble_context
 from aegis.models.gemini import GeminiProvider
 from aegis.models.registry import (
     ACTIVE_PROVIDER,
@@ -41,24 +41,29 @@ def check_enabled():
         or os.getenv("AEGIS_DEMO_MODE", "0") != "0"
     ):
         raise GatewayDenied("Reviewed cloud conversation disabled")
-    runtime_controls.require_cloud()
+    revision = runtime_controls.require_cloud()
 
     resolve_model(ACTIVE_PROVIDER)
+    return revision
 
 
-def run_conversation(payload: ConversationRequest) -> ConversationResponse:
-    check_enabled()
+def run_conversation(payload: ConversationRequest, *, reauthorize=None) -> ConversationResponse:
+    revision = check_enabled()
+
+    def recheck():
+        if reauthorize is not None:
+            reauthorize()
+        if check_enabled() != revision:
+            raise GatewayDenied("Cloud settings changed")
+
     classification = DataClass(payload.classification)
     parts = [payload.message]
     for turn in payload.history:
         parts.extend((turn.user, turn.assistant))
     require_reviewed_content(parts, classification, payload.approved)
 
-    transcript = json.dumps(
-        {"history": [turn.model_dump() for turn in payload.history],
-         "message": payload.message},
-        ensure_ascii=False,
-    )
+    transcript = assemble_context(payload)
+    recheck()
     prompt = FORMAT_INSTRUCTIONS + "\nConversation transcript (JSON):\n" + transcript
     model = resolve_model(ACTIVE_PROVIDER)
 
@@ -68,10 +73,12 @@ def run_conversation(payload: ConversationRequest) -> ConversationResponse:
         factory=GeminiProvider,
     )
 
+    provider.before_send = recheck
+
     def reserve_request():
-        check_enabled()
+        recheck()
         limiter.acquire()
-        check_enabled()
+        recheck()
 
     gateway = OutboundGateway(
         provider,
@@ -79,5 +86,5 @@ def run_conversation(payload: ConversationRequest) -> ConversationResponse:
         before_request=reserve_request,
     )
     answer = gateway.complete_reviewed(prompt, classification)
-    check_enabled()
+    recheck()
     return ConversationResponse(model=model, message=answer)

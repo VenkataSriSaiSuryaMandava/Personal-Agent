@@ -56,6 +56,7 @@ def refresh_source(
     expected_revision=None,
     before_write=None,
     owner_authorized=False,
+    requested_posting=None,
 ):
     if type(force) is not bool:
         raise ValueError("Invalid refresh option")
@@ -153,10 +154,20 @@ def refresh_source(
                 require_discovery_enabled(path)
 
             from aegis.services.job_search_filters import us_eligible
+            from aegis.storage.database import connect
 
+            with connect(path) as connection:
+                imported = {
+                    item["external_id"] for item in connection.execute("""
+                        SELECT DISTINCT external_id FROM job_import_references
+                        WHERE user_id = ? AND provider = ? AND board = ?
+                    """, (user_id, source.provider, source.board))
+                }
             listings = [
                 item for item in fetch_jobs(source)
-                if us_eligible(item.location)
+                if item.external_id == requested_posting
+                or item.external_id in imported
+                or us_eligible(item.location)
             ]
 
         except SourceFetchFailed as exc:

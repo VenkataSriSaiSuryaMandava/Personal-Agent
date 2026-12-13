@@ -24,7 +24,20 @@ export type ApplicationDocument = {
 export type DocumentDetail =
   ApplicationDocument & { content: string };
 
+export type SubmissionReadiness = {
+  ready: boolean;
+  resume: {
+    id: string;
+    title: string;
+    version: number;
+  } | null;
+  blockers: string[];
+  previous_state: string | null;
+};
+
 export type DocumentContext = {
+  submission: SubmissionReadiness;
+  job: { role: string; company: string; description: string };
   application_id: string;
   application_revision: number;
   profile_revision: number;

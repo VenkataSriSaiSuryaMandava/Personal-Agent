@@ -183,3 +183,38 @@ def test_large_body(authenticated_environment, reviewed):
     result = client.post("/api/v1/conversation", content=b"x" * 98305, headers={"Content-Type": "application/json"})
     assert result.status_code == 413
     reviewed[1].complete.assert_not_called()
+
+
+@pytest.mark.parametrize("change", ["stop", "revision", "session"])
+def test_recheck_at_transport(reviewed, monkeypatch, change):
+    from aegis.models.gemini import GeminiProvider
+    from aegis.storage.settings import load_settings, save_settings
+
+    factory, _, quota = reviewed
+    provider = GeminiProvider("synthetic", service.ALLOWED_MODEL)
+    provider._opener = Mock()
+    factory.return_value = provider
+    revoked = False
+    original = provider.complete
+
+    def prepare(prompt):
+        nonlocal revoked
+        revoked = True
+        if change == "stop":
+            monkeypatch.setenv("AEGIS_EMERGENCY_STOP", "1")
+        elif change == "revision":
+            path = service.runtime_controls.path
+            current = load_settings(path)
+            changed = current.settings.model_copy(update={"retain_conversations": not current.settings.retain_conversations})
+            save_settings(changed, current.revision, path)
+        return original(prompt)
+
+    def authorize():
+        if revoked and change == "session":
+            raise GatewayDenied()
+
+    provider.complete = prepare
+    with pytest.raises(GatewayDenied):
+        service.run_conversation(request(), reauthorize=authorize)
+    quota.acquire.assert_called_once()
+    provider._opener.open.assert_not_called()

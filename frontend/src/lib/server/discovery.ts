@@ -15,7 +15,7 @@ import {
 } from "./auth";
 
 type Endpoint =
-  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage";
+  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage" | "resume-discovery";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -31,6 +31,7 @@ const METHODS: Record<Endpoint, string[]> = {
   job: ["GET", "POST"],
   match: ["GET"],
   recommendations: ["GET", "POST"],
+  "resume-discovery": ["POST"],
   import: ["POST"],
   "import/manage": ["POST"],
 };
@@ -45,6 +46,8 @@ function endpointPath(endpoint: Endpoint) {
       return "/api/v1/career/jobs";
     case "job":
       return "/api/v1/career/job";
+    case "resume-discovery":
+      return "/api/v1/career/resume-discovery";
     case "recommendations":
       return "/api/v1/career/recommendations";
     case "match":
@@ -358,8 +361,9 @@ export async function discoveryGateway(
     destination.search = query.toString();
 
     const signal = AbortSignal.timeout(
+      endpoint === "import" ? 70000 :
+      endpoint === "resume-discovery" ? 60000 :
       endpoint === "source" ||
-        endpoint === "import" ||
         endpoint === "import/manage" ||
         endpoint === "recommendations"
         ? 30000 : 10000,

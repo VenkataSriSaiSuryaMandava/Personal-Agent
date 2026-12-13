@@ -14,12 +14,9 @@ import {
   Files,
   FileUp,
   ShieldCheck,
-  GraduationCap,
-  SlidersHorizontal,
-  Link2,
-  Code,
 } from "lucide-react";
 
+import ProfileEditor from "./ProfileEditor";
 import FunctionalWorkspace from "./FunctionalWorkspace";
 import { SessionActionContext } from "../auth/SessionAction";
 import { useVisualMotion } from "@/lib/appearance-motion";
@@ -36,16 +33,12 @@ import {
 } from "@/lib/workspaces";
 
 import {
-  getProfile,
-  saveProfile,
   listResumes,
   getResume,
   uploadResume,
   mutateResume,
   downloadResume,
   loadResumePreview,
-  type CareerProfile,
-  type ProfileSnapshot,
   type Resume,
   type ResumeDetail,
 } from "@/lib/career";
@@ -56,32 +49,6 @@ import "./CareerDedicated.css";
 type Section =
   "home" | "discover" | "applications" |
   "profile" | "documents" | "sources" | "companies" | "outreach";
-
-type StringField = {
-  [K in keyof CareerProfile]:
-    CareerProfile[K] extends string ? K : never;
-}[keyof CareerProfile];
-
-const PROFILE_FIELDS: {
-  key: StringField;
-  label: string;
-  max: number;
-  multiline?: boolean;
-}[] = [
-  { key: "full_name", label: "Full name", max: 300 },
-  { key: "headline", label: "Professional headline", max: 300 },
-  { key: "email", label: "Email", max: 300 },
-  { key: "phone", label: "Phone", max: 300 },
-  { key: "location", label: "Current location", max: 300 },
-  { key: "summary", label: "Professional summary", max: 8000, multiline: true },
-  { key: "education", label: "Education", max: 12000, multiline: true },
-  { key: "experience", label: "Work experience", max: 20000, multiline: true },
-  { key: "projects", label: "Projects and accomplishments", max: 12000, multiline: true },
-  { key: "work_authorization", label: "Work authorization", max: 1000 },
-  { key: "linkedin_url", label: "LinkedIn profile URL", max: 2000 },
-  { key: "portfolio_url", label: "Portfolio URL", max: 2000 },
-  { key: "github_url", label: "GitHub profile URL", max: 2000 },
-];
 
 function errorMessage(error: unknown) {
   return error instanceof Error
@@ -106,536 +73,6 @@ function Feedback({
         <p className="notice" role="status">{notice}</p>
       )}
     </>
-  );
-}
-
-function ProfilePanel() {
-  const [snapshot, setSnapshot] =
-    useState<ProfileSnapshot | null>(null);
-
-  const [lists, setLists] = useState({
-    skills: "",
-    target_roles: "",
-    target_locations: "",
-  });
-
-  const [busy, setBusy] = useState(true);
-  const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
-
-  const mounted = useRef(false);
-  const operation = useRef(false);
-
-  function apply(result: ProfileSnapshot) {
-    setSnapshot(result);
-
-    setLists({
-      skills: result.profile.skills.join(", "),
-      target_roles: result.profile.target_roles.join(", "),
-      target_locations: result.profile.target_locations.join(", "),
-    });
-  }
-
-  useEffect(() => {
-    let active = true;
-    mounted.current = true;
-
-    getProfile()
-      .then(result => {
-        if (active) apply(result);
-      })
-      .catch(error => {
-        if (active) setError(errorMessage(error));
-      })
-      .finally(() => {
-        if (active) setBusy(false);
-      });
-
-    return () => {
-      active = false;
-      mounted.current = false;
-    };
-  }, []);
-
-  function change<K extends keyof CareerProfile>(
-    key: K,
-    value: CareerProfile[K],
-  ) {
-    setSnapshot(current => current ? {
-      ...current,
-      profile: {
-        ...current.profile,
-        [key]: value,
-      },
-    } : current);
-  }
-
-  async function perform(
-    action: () => Promise<ProfileSnapshot>,
-    success: string,
-  ) {
-    if (operation.current || busy) return;
-
-    operation.current = true;
-    setBusy(true);
-    setError("");
-    setNotice("");
-
-    try {
-      const result = await action();
-
-      if (!mounted.current) return;
-
-      apply(result);
-      setNotice(success);
-
-    } catch (failure) {
-      if (mounted.current) {
-        setError(errorMessage(failure));
-      }
-    } finally {
-      operation.current = false;
-      if (mounted.current) setBusy(false);
-    }
-  }
-
-  async function submit() {
-    if (!snapshot) return;
-
-    const split = (value: string) =>
-      value.split(/[,\n]/)
-        .map(item => item.trim())
-        .filter(Boolean);
-
-    await perform(
-      () => saveProfile({
-        ...snapshot,
-        profile: {
-          ...snapshot.profile,
-          skills: split(lists.skills),
-          target_roles: split(lists.target_roles),
-          target_locations: split(lists.target_locations),
-        },
-      }),
-      "Career profile saved locally.",
-    );
-  }
-
-  const fieldsCompleted = snapshot
-    ? PROFILE_FIELDS.filter(
-        field => snapshot.profile[field.key].trim().length > 0,
-      ).length + Object.values(lists).filter(
-        value => value.trim().length > 0,
-      ).length
-    : 0;
-
-  const fieldTotal = PROFILE_FIELDS.length + 3;
-
-  const completion = Math.round(
-    fieldsCompleted / fieldTotal * 100,
-  );
-
-  return (
-    <section className="panel fw-form career-panel career-profile-v2">
-      <header className="career-profile-hero">
-        <div className="career-profile-identity">
-          <div className="career-profile-avatar">
-            <UserRound size={32}/>
-          </div>
-
-          <div>
-            <span className="career-kicker">
-              PROFESSIONAL IDENTITY
-            </span>
-            <h2>
-              {snapshot?.profile.full_name.trim() || "My Profile"}
-            </h2>
-            <p>
-              {snapshot?.profile.headline.trim() ||
-                "Build your professional identity"}
-            </p>
-            {snapshot?.profile.location.trim() && (
-              <small>{snapshot.profile.location}</small>
-            )}
-          </div>
-        </div>
-
-        {snapshot && (
-          <div className="career-profile-progress">
-            <div>
-              <span>Profile field completion</span>
-              <strong>{completion}%</strong>
-            </div>
-            <progress
-              max={100}
-              value={completion}
-              aria-label="Profile field completion"
-            />
-            <small>
-              {fieldsCompleted} of {fieldTotal} tracked text and
-              list fields filled. Includes optional fields and
-              unsaved edits.
-            </small>
-          </div>
-        )}
-      </header>
-
-      <div className="career-profile-summary">
-        <div>
-          <ShieldCheck size={17}/>
-          Private profile
-        </div>
-        <span>
-          Used for local career matching. Not sent to cloud AI
-          by this profile form.
-        </span>
-      </div>
-
-      <Feedback error={error} notice={notice}/>
-
-      <button
-        className="secondary-button"
-        disabled={busy}
-        onClick={() => {
-          if (
-            snapshot &&
-            !window.confirm("Reload saved profile and discard unsaved edits?")
-          ) return;
-
-          void perform(getProfile, "Saved profile reloaded.");
-        }}
-      >
-        Refresh profile
-      </button>
-
-      {!snapshot ? (
-        <p role="status">
-          {busy ? "Loading profile..." : "Profile unavailable."}
-        </p>
-      ) : (
-        <form
-          onSubmit={event => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          <fieldset disabled={busy} className="career-fields">
-            <section className="career-group career-wide">
-              <h3 className="career-group-heading">
-                <UserRound size={18}/>
-                Personal information
-                <span className="career-group-number">
-                  01
-                </span>
-              </h3>
-              <p className="career-group-description">
-                Your identity, contact details and location.
-              </p>
-              <div className="career-fields">
-            {PROFILE_FIELDS.filter(field => ["full_name", "headline", "email", "phone", "location"].includes(field.key)).map(field => (
-              <label
-                key={field.key}
-                className={field.multiline ? "career-wide" : ""}
-              >
-                {field.label}
-                {field.multiline ? (
-                  <textarea
-                    rows={3}
-                    maxLength={field.max}
-                    value={snapshot.profile[field.key]}
-                    onChange={event =>
-                      change(field.key, event.target.value)
-                    }
-                  />
-                ) : (
-                  <input
-                    maxLength={field.max}
-                    value={snapshot.profile[field.key]}
-                    onChange={event =>
-                      change(field.key, event.target.value)
-                    }
-                  />
-                )}
-              </label>
-            ))}
-
-              </div>
-            </section>
-
-            <section className="career-group career-wide career-experience-group">
-              <h3 className="career-group-heading">
-                <GraduationCap size={18}/>
-                Professional experience
-                <span className="career-group-number">
-                  02
-                </span>
-              </h3>
-              <p className="career-group-description">
-                Your background, education and accomplishments.
-              </p>
-              <div className="career-fields">
-            {PROFILE_FIELDS.filter(field => ["summary", "education", "experience", "projects"].includes(field.key)).map(field => (
-              <label
-                key={field.key}
-                className={field.multiline ? "career-wide" : ""}
-              >
-                {field.label}
-                {field.multiline ? (
-                  <textarea
-                    rows={3}
-                    maxLength={field.max}
-                    value={snapshot.profile[field.key]}
-                    onChange={event =>
-                      change(field.key, event.target.value)
-                    }
-                  />
-                ) : (
-                  <input
-                    maxLength={field.max}
-                    value={snapshot.profile[field.key]}
-                    onChange={event =>
-                      change(field.key, event.target.value)
-                    }
-                  />
-                )}
-              </label>
-            ))}
-
-              </div>
-            </section>
-
-            <section className="career-group career-wide">
-              <h3 className="career-group-heading">
-                <Code size={18}/>
-                Skills
-                <span className="career-group-number">
-                  03
-                </span>
-              </h3>
-              <p className="career-group-description">
-                Technical and professional capabilities.
-              </p>
-              <div className="career-fields">
-            {([
-              ["skills", "Skills"],
-              ["target_roles", "Target roles"],
-              ["target_locations", "Target locations"],
-            ] as const).filter(([key]) => ["skills"].includes(key)).map(([key, label]) => (
-              <label key={key} className="career-wide">
-                {label} — comma separated
-                <textarea
-                  rows={2}
-                  maxLength={key === "skills" ? 30000 : 9000}
-                  value={lists[key]}
-                  onChange={event => setLists(previous => ({
-                    ...previous,
-                    [key]: event.target.value,
-                  }))}
-                />
-              </label>
-            ))}
-
-              </div>
-            </section>
-
-            <section className="career-group career-wide career-preferences-group">
-              <h3 className="career-group-heading">
-                <SlidersHorizontal size={18}/>
-                Job preferences
-                <span className="career-group-number">
-                  04
-                </span>
-              </h3>
-              <p className="career-group-description">
-                Define the opportunities that suit your goals.
-              </p>
-              <div className="career-fields">
-            {([
-              ["skills", "Skills"],
-              ["target_roles", "Target roles"],
-              ["target_locations", "Target locations"],
-            ] as const).filter(([key]) => ["target_roles", "target_locations"].includes(key)).map(([key, label]) => (
-              <label key={key} className="career-wide">
-                {label} — comma separated
-                <textarea
-                  rows={2}
-                  maxLength={key === "skills" ? 30000 : 9000}
-                  value={lists[key]}
-                  onChange={event => setLists(previous => ({
-                    ...previous,
-                    [key]: event.target.value,
-                  }))}
-                />
-              </label>
-            ))}
-
-            {PROFILE_FIELDS.filter(field => ["work_authorization"].includes(field.key)).map(field => (
-              <label
-                key={field.key}
-                className={field.multiline ? "career-wide" : ""}
-              >
-                {field.label}
-                {field.multiline ? (
-                  <textarea
-                    rows={3}
-                    maxLength={field.max}
-                    value={snapshot.profile[field.key]}
-                    onChange={event =>
-                      change(field.key, event.target.value)
-                    }
-                  />
-                ) : (
-                  <input
-                    maxLength={field.max}
-                    value={snapshot.profile[field.key]}
-                    onChange={event =>
-                      change(field.key, event.target.value)
-                    }
-                  />
-                )}
-              </label>
-            ))}
-
-            <label>
-              Preferred work arrangement
-              <select
-                value={snapshot.profile.work_mode}
-                onChange={event => change(
-                  "work_mode",
-                  event.target.value as CareerProfile["work_mode"],
-                )}
-              >
-                <option value="any">Any</option>
-                <option value="remote">Remote</option>
-                <option value="hybrid">Hybrid</option>
-                <option value="onsite">On-site</option>
-              </select>
-            </label>
-
-            <label>
-              Employment type
-              <select
-                value={snapshot.profile.employment_type}
-                onChange={event => change(
-                  "employment_type",
-                  event.target.value as CareerProfile["employment_type"],
-                )}
-              >
-                <option value="any">Any</option>
-                <option value="full_time">Full-time</option>
-                <option value="part_time">Part-time</option>
-                <option value="contract">Contract</option>
-                <option value="internship">Internship</option>
-              </select>
-            </label>
-
-            <label>
-              Sponsorship required
-              <select
-                value={snapshot.profile.sponsorship_required}
-                onChange={event => change(
-                  "sponsorship_required",
-                  event.target.value as CareerProfile["sponsorship_required"],
-                )}
-              >
-                <option value="unknown">Not specified</option>
-                <option value="yes">Yes</option>
-                <option value="no">No</option>
-              </select>
-            </label>
-
-            <label>
-              Salary currency
-              <input
-                maxLength={3}
-                value={snapshot.profile.salary_currency}
-                onChange={event => change(
-                  "salary_currency",
-                  event.target.value.toUpperCase(),
-                )}
-              />
-            </label>
-
-            {([
-              ["salary_min", "Minimum annual salary"],
-              ["salary_max", "Maximum annual salary"],
-            ] as const).map(([key, label]) => (
-              <label key={key}>
-                {label}
-                <input
-                  type="number"
-                  min={0}
-                  max={10000000}
-                  step={1}
-                  value={snapshot.profile[key] ?? ""}
-                  onChange={event => change(
-                    key,
-                    event.target.value === ""
-                      ? null
-                      : Number(event.target.value),
-                  )}
-                />
-              </label>
-            ))}
-
-              </div>
-            </section>
-
-            <section className="career-group career-wide">
-              <h3 className="career-group-heading">
-                <Link2 size={18}/>
-                Professional links
-                <span className="career-group-number">
-                  05
-                </span>
-              </h3>
-              <p className="career-group-description">
-                Connect your portfolio and professional presence.
-              </p>
-              <div className="career-fields">
-            {PROFILE_FIELDS.filter(field => ["linkedin_url", "portfolio_url", "github_url"].includes(field.key)).map(field => (
-              <label
-                key={field.key}
-                className={field.multiline ? "career-wide" : ""}
-              >
-                {field.label}
-                {field.multiline ? (
-                  <textarea
-                    rows={3}
-                    maxLength={field.max}
-                    value={snapshot.profile[field.key]}
-                    onChange={event =>
-                      change(field.key, event.target.value)
-                    }
-                  />
-                ) : (
-                  <input
-                    maxLength={field.max}
-                    value={snapshot.profile[field.key]}
-                    onChange={event =>
-                      change(field.key, event.target.value)
-                    }
-                  />
-                )}
-              </label>
-            ))}
-
-              </div>
-            </section>
-
-            <div className="career-wide fw-actions career-profile-actions">
-              <span className="muted">Changes stay local when saved.</span>
-              <button
-                type="submit"
-                className="secondary-button fw-primary"
-              >
-                {busy ? "Saving..." : "Save profile"}
-              </button>
-            </div>
-          </fieldset>
-        </form>
-      )}
-    </section>
   );
 }
 
@@ -1196,6 +633,7 @@ export default function CareerWorkspace({
   const [section, setSection] =
     useState<Section>("home");
 
+  const [openedApplication, setOpenedApplication] = useState<string | null>(null);
   const [applicationVersion, setApplicationVersion] = useState(0);
   const [outreachCompany, setOutreachCompany] = useState("");
 
@@ -1348,7 +786,7 @@ export default function CareerWorkspace({
             publicMode={publicMode}
             key={discoveryVersion}
             onManageSources={() => openSection("sources")}
-            onOpenApplications={() => openSection("applications")}
+            onOpenApplications={id => { setOpenedApplication(id); openSection("applications"); }}
             onSaved={() => setApplicationVersion(value => value + 1)}
           />
         </div>
@@ -1360,6 +798,8 @@ export default function CareerWorkspace({
         hidden={section !== "applications"}
       >
         <FunctionalWorkspace
+          key={openedApplication ?? "pipeline"}
+          initialApplicationId={openedApplication}
           refreshVersion={applicationVersion}
           workspace="jobs"
           publicMode={publicMode}
@@ -1371,7 +811,8 @@ export default function CareerWorkspace({
 
       {visited.includes("profile") && (
         <div hidden={section !== "profile"}>
-          <ProfilePanel/>
+          {publicMode ? <p className="notice">Profile editing is available in the Owner workspace.</p> :
+            <ProfileEditor career visible={section === "profile"} onOpenResumes={() => openSection("documents")}/>}
         </div>
       )}
 

@@ -6,7 +6,7 @@ import "./WorkspacePreview.css";
 
 type PreviewWorkspace = Exclude<
   Workspace,
-  "overview" | "chat" | "settings"
+  "overview" | "chat" | "settings" | "profile"
 >;
 
 type Preview = {

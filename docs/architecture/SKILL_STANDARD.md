@@ -1,0 +1,2 @@
+# Skill standard
+One SKILL.md per agent workflow, not every helper function. Required front matter: name, description, version. Required sections: objective, inputs, outputs, permitted tools, context, workflow, budgets, approvals, failure handling, tests. Skills are reviewed versioned instructions, never authorization. Load metadata first and only selected skill body. Machine-readable tool contracts are authoritative. Reject untrusted skill changes; no model-generated executable policy.

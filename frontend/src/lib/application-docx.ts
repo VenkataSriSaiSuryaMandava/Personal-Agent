@@ -1,3 +1,5 @@
+import { documentParagraphs } from "./application-layout";
+
 // Minimal standards-based OOXML document export.
 // Runs entirely in the browser. No network requests.
 
@@ -116,17 +118,12 @@ export function createApplicationDocx(content: string) {
     throw new Error("Document exceeds export limits.");
   }
 
-  const paragraphs = content
-    .replace(/\r\n?/g, "\n")
-    .split("\n")
-    .map(line => {
-      const text = line.split("\t")
-        .map(part =>
-          `<w:t xml:space="preserve">${xml(part)}</w:t>`
-        )
-        .join("<w:tab/>");
-
-      return `<w:p><w:r>${text}</w:r></w:p>`;
+  const paragraphs = documentParagraphs(content)
+    .map(({ text, style }) => {
+      const runs = text.split("\t").map(part =>
+        `<w:t xml:space="preserve">${xml(part)}</w:t>`
+      ).join("<w:tab/>");
+      return `<w:p><w:pPr><w:pStyle w:val="${style}"/></w:pPr><w:r>${runs}</w:r></w:p>`;
     })
     .join("");
 
@@ -154,13 +151,18 @@ export function createApplicationDocx(content: string) {
 <w:docDefaults>
 <w:rPrDefault><w:rPr>
 <w:rFonts w:ascii="Arial" w:hAnsi="Arial"/>
-<w:sz w:val="22"/>
-<w:szCs w:val="22"/>
+<w:sz w:val="21"/>
+<w:szCs w:val="21"/>
 </w:rPr></w:rPrDefault>
 <w:pPrDefault><w:pPr>
-<w:spacing w:after="60" w:line="276" w:lineRule="auto"/>
+<w:spacing w:after="60" w:line="300" w:lineRule="auto"/>
 </w:pPr></w:pPrDefault>
 </w:docDefaults>
+<w:style w:type="paragraph" w:default="1" w:styleId="Body"><w:name w:val="Body"/></w:style>
+<w:style w:type="paragraph" w:styleId="Name"><w:name w:val="Candidate name"/><w:pPr><w:keepNext/><w:spacing w:after="120"/></w:pPr><w:rPr><w:b/><w:sz w:val="34"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Section"><w:name w:val="Resume section"/><w:pPr><w:keepNext/><w:spacing w:before="160" w:after="60"/></w:pPr><w:rPr><w:b/><w:sz w:val="22"/></w:rPr></w:style>
+<w:style w:type="paragraph" w:styleId="Role"><w:name w:val="Experience header"/><w:pPr><w:keepNext/></w:pPr></w:style>\n<w:style w:type="paragraph" w:styleId="Bullet"><w:name w:val="Resume accomplishment"/><w:pPr><w:ind w:left="240" w:hanging="220"/></w:pPr></w:style>
+<w:style w:type="paragraph" w:styleId="Space"><w:name w:val="Paragraph spacer"/><w:pPr><w:spacing w:after="0" w:line="100" w:lineRule="exact"/></w:pPr></w:style>
 </w:styles>`,
 
     "word/document.xml": `<?xml version="1.0" encoding="UTF-8"?>

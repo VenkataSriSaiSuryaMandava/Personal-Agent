@@ -994,4 +994,59 @@ body:has(.career-standalone[data-theme="light"])
   .career-standalone .career-stage-board {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+
+  .career-applications .fw-controls input[aria-label="Search records"] {
+    flex: 1 0 100%;
+    min-width: 0;
+  }
 }
+
+/* Career uses its surrounding content scroll and a dedicated detail view on small screens. */
+.career-standalone .career-discovery-split {
+  height: auto;
+  grid-template-columns: minmax(285px, 34%) minmax(0, 1fr);
+  overflow: visible;
+}
+.career-standalone .career-result-pane,
+.career-standalone .career-detail-pane {
+  overflow: visible;
+  max-height: none;
+}
+.career-discover-controls {
+  padding: 14px;
+  display: grid;
+  gap: 10px;
+}
+.career-discover-controls .discover-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.career-discover-controls .discover-search :is(input, select) { width: 100%; min-width: 0; }
+.career-standalone .career-opportunity-row.discover-job {
+  display: grid;
+  width: 100%;
+  text-align: left;
+  align-content: start;
+  justify-items: start;
+  gap: 4px;
+  color: var(--text);
+  overflow-wrap: break-word;
+}
+.career-opportunity-row[aria-pressed="true"],
+.career-discover-tabs button[aria-pressed="true"],
+.career-view-toggle button[aria-pressed="true"] {
+  border-color: var(--career-accent, currentColor);
+  background: var(--career-hover);
+}
+.career-description-section ul { padding-inline-start: 1.3rem; display: grid; gap: .4rem; }
+.career-description-section section { margin-bottom: 1.4rem; }
+@media (max-width: 900px) {
+  .career-standalone .career-discovery-split { grid-template-columns: minmax(0, 1fr); grid-template-areas: "results"; }
+  .career-standalone .discover-panel[data-detail-open="true"] .career-discovery-split { grid-template-areas: "detail"; }
+  .discover-panel[data-detail-open="true"] .career-result-pane,
+  .discover-panel[data-detail-open="false"] .career-detail-pane { display: none; }
+}
+
+.career-description-section ul { list-style: disc; }
+.career-description-section h4 { scroll-margin-top: 1rem; }

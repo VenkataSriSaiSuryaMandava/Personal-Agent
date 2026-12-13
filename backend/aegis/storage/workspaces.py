@@ -103,11 +103,28 @@ def list_page(
             offset,
         )).fetchall()
 
+        records = [serialize(row) for row in rows[:limit]]
+        if workspace == "jobs" and records:
+            ids = [record["id"] for record in records]
+            locations = connection.execute("""
+                SELECT a.application_id, min(j.location) AS location
+                FROM job_application_links a
+                JOIN job_sources s ON s.user_id = a.user_id
+                    AND s.provider = a.provider AND s.board = a.board
+                JOIN job_listings j ON j.user_id = a.user_id
+                    AND j.source_id = s.id AND j.external_id = a.external_id
+                WHERE a.user_id = ? AND a.application_id IN (SELECT value FROM json_each(?))
+                    AND j.location != ''
+                GROUP BY a.application_id
+                HAVING count(DISTINCT j.location) = 1
+            """, (user_id, json.dumps(ids))).fetchall()
+            by_id = {row["application_id"]: row["location"] for row in locations}
+            for record in records:
+                if record["id"] in by_id:
+                    record["location"] = by_id[record["id"]]
+
     return {
-        "records": [
-            serialize(row)
-            for row in rows[:limit]
-        ],
+        "records": records,
         "next_offset": (
             offset + limit
             if len(rows) > limit

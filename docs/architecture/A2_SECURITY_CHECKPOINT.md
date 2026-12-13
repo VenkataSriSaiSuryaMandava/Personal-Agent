@@ -1,0 +1,2 @@
+# A2.1 security primitives
+Pairwise HMAC keys supplied by trusted configuration; audience and operation bound, 30-second lifetime, persistent atomic replay protection. Synthetic probe only. No transport or business integration. Before rollout require authenticated encrypted transport, key provisioning and rotation, Owner session and Guest isolation, consent and approval enforcement, durable audit and emergency stop integration.

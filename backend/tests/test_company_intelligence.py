@@ -307,3 +307,17 @@ def test_oversized_description_rejected():
                 description="x" * 30001,
             ),
         )
+
+def test_web_import_provenance_is_not_provider_validation_failure():
+    result = intel.listing_indicators(job_for_review(
+        provider="manual", board="web-imports",
+        posting_url="https://www.amazon.jobs/en/jobs/10616800/software-dev-engineer",
+    ))
+    assert [item["code"] for item in result["indicators"]] == ["web_import"]
+
+
+def test_web_import_invalid_reference_still_warns():
+    result = intel.listing_indicators(job_for_review(
+        provider="manual", board="web-imports", posting_url="https://127.0.0.1/job",
+    ))
+    assert "unsafe_posting_url" in {item["code"] for item in result["indicators"]}

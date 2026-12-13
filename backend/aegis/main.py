@@ -16,7 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from aegis.api import auth, conversation, conversation_history
 from aegis.api import career, discovery, workspaces, workflows
 from aegis.api import settings as settings_api
-from aegis.api import chat, health, inference
+from aegis.api import chat, health, inference, candidate_ai
 from aegis.config import settings
 from aegis.security.public_middleware import PublicStorageMiddleware
 
@@ -115,3 +115,5 @@ app.include_router(career.router)
 
 app.include_router(discovery.router)
 app.include_router(workflows.router)
+
+app.include_router(candidate_ai.router)

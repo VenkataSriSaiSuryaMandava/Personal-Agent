@@ -452,3 +452,13 @@ def test_recommendation_api_guest_denied(
             "feedback": {},
         },
     ).status_code == 403
+
+def test_resume_alignment_is_separate_from_profile(intelligence):
+    client, path, _, job = intelligence
+    career.create_resume(1, ResumeMetadata(title="Master", media_type="text/plain"),
+                         b"Python experience. PRIVATE RESUME TEXT", path)
+    data = client.get(ENDPOINT, params={"id": job["id"]}).json()
+    assert data["matching"]["score"] is None
+    assert data["resume_alignment"]["groups"]["required"] == {"identified": 2, "mentioned": 1}
+    assert data["resume_alignment"]["groups"]["preferred"] == {"identified": 1, "mentioned": 0}
+    assert "PRIVATE RESUME TEXT" not in str(data)

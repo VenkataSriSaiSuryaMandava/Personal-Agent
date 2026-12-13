@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import {
+  guestSession,
   sessionBackend,
   sessionGateway,
   sessionBearer,
@@ -20,7 +21,9 @@ type Endpoint =
   | "resume"
   | "download"
   | "application-documents"
-  | "application-document";
+  | "application-document"
+  | "candidate-preview"
+  | "candidate-execute";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -33,6 +36,10 @@ let uploadBusy = false;
 
 function endpointPath(endpoint: Endpoint) {
   switch (endpoint) {
+    case "candidate-preview":
+      return "/api/v1/career/candidate-ai/preview";
+    case "candidate-execute":
+      return "/api/v1/career/candidate-ai/execute";
     case "profile":
       return "/api/v1/career/profile";
     case "resumes":
@@ -107,6 +114,8 @@ export async function careerGateway(
   const method = request.method;
 
   const methods: Record<Endpoint, string[]> = {
+    "candidate-preview": ["POST"],
+    "candidate-execute": ["POST"],
     profile: ["GET", "PATCH"],
     resumes: ["GET", "POST"],
     resume: ["GET", "POST"],
@@ -175,6 +184,10 @@ export async function careerGateway(
   }
 
   const session = readSession(request);
+  const candidate = endpoint === "candidate-preview" || endpoint === "candidate-execute";
+  if (candidate && (!session || guestSession(session))) {
+    return authResponse({ detail: "Owner required" }, 403);
+  }
   const gateway = sessionGateway(session);
 
   if (!gateway || gateway.length < 64 || !session) {
@@ -221,7 +234,7 @@ export async function careerGateway(
       try {
         input = await boundedBody(
           request,
-          upload
+          candidate ? 2048 : upload
             ? MAX_UPLOAD
             : endpoint === "application-documents"
               ? 1024 * 1024
@@ -258,7 +271,7 @@ export async function careerGateway(
       body,
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(upload ? 25000 : 10000),
+      signal: AbortSignal.timeout(endpoint === "candidate-execute" ? 45000 : upload ? 25000 : 10000),
     });
 
     if (response.status === 401) {
@@ -333,7 +346,7 @@ export async function careerGateway(
 
     if (
       endpoint === "application-documents" ||
-      endpoint === "application-document"
+      endpoint === "application-document" || candidate
     ) {
       const media = response.headers
         .get("content-type")

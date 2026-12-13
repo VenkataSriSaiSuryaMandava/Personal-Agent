@@ -1,0 +1,2 @@
+# A2.2 isolated transport slice
+TLS server authentication and pairwise signed synthetic probe endpoint. No business execution. A1 remains unchanged. Separate internal Compose network, no published ports. Configuration and state mounts require explicit provisioning; do not mount private application data. Production certificate lifecycle, client provisioning, distributed emergency stop, user authorization and full six-service integration remain pending. Host TLS tests do not establish Docker runtime validation.

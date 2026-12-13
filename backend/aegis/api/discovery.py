@@ -528,8 +528,13 @@ async def import_job(
     elif payload.manual is not None:
         deny(422, "Unexpected manual import data")
 
+    if payload.analyze_public and payload.action != "retrieve":
+        deny(422, "AI analysis requires a public retrieval")
+
     def operation():
         reauthorize(request, user_id)
+        if payload.analyze_public and (user_id != 1 or public_runtime() or os.getenv("AEGIS_PUBLIC_DEMO") == "1"):
+            deny(403, "Public job AI analysis requires Owner access")
 
         if not IMPORT_SLOT.acquire(blocking=False):
             deny(429, "Job import busy")
@@ -550,6 +555,7 @@ async def import_job(
                 )
 
             elif payload.action == "retrieve":
+                captured = []
                 result = execute(
                     retrieve_import_job,
                     user_id,
@@ -557,7 +563,18 @@ async def import_job(
                     check_session=lambda: reauthorize(
                         request, user_id,
                     ),
+                    capture_public=captured.append if payload.analyze_public else None,
                 )
+                if payload.analyze_public and result.get("job"):
+                    from aegis.services.public_job_intelligence import analyze_public_import
+
+                    result["analysis"] = execute(
+                        analyze_public_import,
+                        user_id,
+                        result["job"],
+                        captured[0] if captured else None,
+                        check_session=lambda: reauthorize(request, user_id),
+                    )
 
             else:
                 reauthorize(request, user_id)
@@ -770,3 +787,37 @@ async def recommendation_action(
     return respond(
         await run_in_threadpool(operation)
     )
+
+
+class ResumeDiscoveryRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+
+RESUME_DISCOVERY_SLOT = BoundedSemaphore(1)
+
+
+@router.post("/resume-discovery")
+async def resume_discovery(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.services.resume_discovery import discover_from_resume
+
+    require_recommendation_owner()
+    no_query(request)
+    await read_payload(request, ResumeDiscoveryRequest, BODY_LIMIT)
+
+    def check_session():
+        require_recommendation_owner()
+        reauthorize(request, user_id)
+
+    def operation():
+        check_session()
+        if not RESUME_DISCOVERY_SLOT.acquire(blocking=False):
+            deny(429, "Resume discovery busy")
+        try:
+            return execute(discover_from_resume, user_id, check_session)
+        finally:
+            RESUME_DISCOVERY_SLOT.release()
+
+    return respond(await run_in_threadpool(operation))

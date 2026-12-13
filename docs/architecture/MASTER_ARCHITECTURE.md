@@ -1,0 +1,3 @@
+# Aegis distributed agentic architecture — A0
+Status: approved direction; detailed contracts proposed. Production v0.4.0 unchanged.
+Use independently deployable bounded services, one unified Next.js UI, FastAPI service APIs, Gemini through a single AI gateway, Docker development profiles. Extract incrementally from the existing backend; no big-bang rewrite. Each service owns its data and migrations. No cross-service SQL or shared writable database. Existing SQLite remains authoritative until verified cutover. Guest runtime must never reach private services. Cloud Owner is a release gate. Infrastructure selection requires separate approval.

@@ -44,6 +44,14 @@ export type JobIntelligenceResult = {
     limitations: string[];
   };
 
+  resume_alignment?: {
+    groups: Record<"required" | "preferred" | "unspecified", {
+      identified: number;
+      mentioned: number;
+    }>;
+    review_items: string[];
+  } | null;
+
   company: {
     source_id: string;
     company: string;

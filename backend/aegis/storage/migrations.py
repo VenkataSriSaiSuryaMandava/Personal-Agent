@@ -10,7 +10,7 @@ from aegis.storage.database import (
 from aegis.storage.settings import ApplicationSettings
 
 
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 15
 
 
 def initialize_database(
@@ -1189,3 +1189,67 @@ def initialize_database(
             connection.execute(
                 "PRAGMA user_version = 11"
             )
+
+            version = 11
+
+        if version == 11:
+            connection.execute("""
+                ALTER TABLE job_sources ADD COLUMN import_only INTEGER
+                NOT NULL DEFAULT 0 CHECK (import_only IN (0, 1))
+            """)
+            connection.execute("PRAGMA user_version = 12")
+
+            version = 12
+
+        if version == 12:
+            from aegis.storage.submission_schema import (
+                install_schema,
+            )
+
+            install_schema(connection)
+
+            connection.execute("PRAGMA user_version = 13")
+            version = 13
+
+        if version == 13:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS job_intelligence (
+                    listing_id TEXT PRIMARY KEY REFERENCES job_listings(id) ON DELETE CASCADE,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    listing_hash TEXT NOT NULL,
+                    content_hash TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    payload TEXT NOT NULL CHECK(length(CAST(payload AS BLOB)) <= 131072),
+                    created_at INTEGER NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE INDEX IF NOT EXISTS idx_job_intelligence_content
+                    ON job_intelligence(user_id, content_hash, model, status)
+            """)
+            connection.execute("PRAGMA user_version = 14")
+
+            version = 14
+
+        if version == 14:
+            connection.execute("""
+                CREATE TABLE candidate_ai_grants (
+                    token_hash TEXT PRIMARY KEY CHECK(length(token_hash)=64),
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    session_id INTEGER NOT NULL,
+                    purpose TEXT NOT NULL CHECK(purpose='candidate_match_v1'),
+                    digest TEXT NOT NULL CHECK(length(digest)=64),
+                    resume_id TEXT NOT NULL,
+                    job_id TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL CHECK(expires_at>created_at),
+                    claimed_at INTEGER,
+                    status TEXT NOT NULL CHECK(status IN ('previewed','claimed','completed','failed')),
+                    input_tokens INTEGER CHECK(input_tokens>=0),
+                    output_tokens INTEGER CHECK(output_tokens>=0),
+                    total_tokens INTEGER CHECK(total_tokens>=0)
+                )
+            """)
+            connection.execute("CREATE INDEX idx_candidate_ai_created ON candidate_ai_grants(user_id, created_at)")
+            connection.execute("PRAGMA user_version = 15")

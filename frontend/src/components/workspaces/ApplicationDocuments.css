@@ -64,3 +64,20 @@
   width: 100%;
   min-width: 0;
 }
+
+.career-paper-preview {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 52rem;
+  margin: .75rem auto;
+  padding: clamp(1rem, 5vw, 3.75rem);
+  min-height: 22rem;
+  border: 1px solid #d7d9dc;
+  border-radius: 2px;
+}
+
+.application-document-sources { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem; padding: .75rem 0; }
+.application-document-sources p { flex: 1 1 18rem; margin: 0; }
+.application-local-badge { padding: .3rem .55rem; border: 1px solid var(--border); border-radius: 1rem; font-size: .76rem; }
+.application-posting-fields { padding: .55rem .75rem; border: 1px solid var(--border); border-radius: .6rem; }
+.application-posting-fields label { margin-top: .65rem; }

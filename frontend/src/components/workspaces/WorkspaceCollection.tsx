@@ -19,55 +19,6 @@ export default function WorkspaceCollection({
 }) {
   const [selected, setSelected] = useState("");
 
-  if (workspace === "jobs") {
-    const current = records.find(
-      record => record.id === selected,
-    ) ?? records[0];
-
-    if (!current) {
-      return (
-        <section className="panel career-selection-empty career-application-empty">
-          <h3>No applications to display</h3>
-          <p className="muted">
-            Add an application, save an opportunity from Discover,
-            or adjust the active filters.
-          </p>
-        </section>
-      );
-    }
-
-    return (
-      <section className="career-application-layout">
-        <aside
-          className="career-application-list"
-          aria-label="Saved applications"
-        >
-          <header>
-            <strong>Applications</strong>
-            <span className="muted">{records.length} shown</span>
-          </header>
-
-          {records.map(record => (
-            <button
-              type="button"
-              key={record.id}
-              aria-pressed={current?.id === record.id}
-              onClick={() => setSelected(record.id)}
-            >
-              <strong>{record.title}</strong>
-              <span>{record.detail || "Application"}</span>
-              <small>{record.status}</small>
-            </button>
-          ))}
-        </aside>
-
-        <div className="career-application-detail">
-          {renderRecord(current)}
-        </div>
-      </section>
-    );
-  }
-
   if (workspace === "email") {
     const current = records.find(
       record => record.id === selected,

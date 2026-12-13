@@ -1,0 +1,2 @@
+# A3 initial orchestration contract
+Synthetic fixtures only. Explicit intent routing, bounded byte reservation, deadline and stop checks, strict response contract. No live Gemini adapter, Owner session bridge, network routing, durable quota or real token accounting. No automatic retries. Existing application remains authoritative. A3 is partial; live gateway must enforce consent against exact payload at outbound boundary before enabling private data. Docker seccomp warning remains a release blocker pending investigation.

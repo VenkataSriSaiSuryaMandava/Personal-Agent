@@ -25,7 +25,7 @@ def environment(
         authenticated_environment
     )
 
-    def mock_response(payload):
+    def mock_response(payload, *, reauthorize):
         return ConversationResponse(
             model="gemini-3.1-flash-lite",
             message="Synthetic assistant response",
@@ -212,7 +212,7 @@ def test_failed_generation_not_saved(
 
     retention(path, True)
 
-    def failure(payload):
+    def failure(payload, *, reauthorize):
         raise ProviderUnavailable("Synthetic failure")
 
     monkeypatch.setattr(
@@ -233,7 +233,7 @@ def test_retention_revoked_during_generation(
 
     retention(path, True)
 
-    def response_after_revocation(payload):
+    def response_after_revocation(payload, *, reauthorize):
         retention(path, False)
 
         return ConversationResponse(

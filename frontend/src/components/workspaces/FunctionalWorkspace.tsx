@@ -6,6 +6,8 @@ import {
   useState,
 } from "react";
 
+import { Archive, ArrowUpRight, BriefcaseBusiness, CalendarClock, CircleCheck, Inbox, Send, XCircle } from "lucide-react";
+
 import {
   navigation,
 } from "@/lib/navigation";
@@ -27,10 +29,15 @@ import IntegrationPanel from "./IntegrationPanel";
 import WorkspaceInsights from "./WorkspaceInsights";
 import WorkspaceCollection from "./WorkspaceCollection";
 import MemoryDiagnostics from "./MemoryDiagnostics";
-import ApplicationDocuments from "./ApplicationDocuments";
+import ApplicationWorkspace from "./ApplicationWorkspace";
 
 import "./FunctionalWorkspace.css";
 import "./WorkspaceExperience.css";
+
+const APPLICATION_STAGE_ICONS = {
+  saved: Inbox, applied: Send, interview: CalendarClock, offer: CircleCheck,
+  rejected: XCircle, withdrawn: Archive,
+};
 
 function currentLocalDay() {
   return localDate(
@@ -53,7 +60,8 @@ function initialInput(
 }
 
 function formatStatus(value: string) {
-  return value.replaceAll("_", " ");
+  const words = value.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function localDate(value: string) {
@@ -89,11 +97,13 @@ export default function FunctionalWorkspace({
   publicMode,
   onAssistant,
   refreshVersion = 0,
+  initialApplicationId = null,
 }: {
   workspace: RecordWorkspace;
   publicMode: boolean;
   onAssistant: () => void;
   refreshVersion?: number;
+  initialApplicationId?: string | null;
 }) {
   const config = WORKSPACE_CONFIG[workspace];
   const experience = EXPERIENCE[workspace];
@@ -111,6 +121,9 @@ export default function FunctionalWorkspace({
 
   const [editing, setEditing] =
     useState<WorkspaceRecord | null>(null);
+
+  const [applicationView, setApplicationView] = useState<"List" | "Board">("Board");
+  const [focusedId, setFocusedId] = useState<string | null>(initialApplicationId);
 
   const [showForm, setShowForm] =
     useState(false);
@@ -536,9 +549,162 @@ export default function FunctionalWorkspace({
       matchesDeadline;
   });
 
+  const focused = workspace === "jobs" ? records.find(record => record.id === focusedId) : undefined;
+
+  function renderRecord(record: WorkspaceRecord) {
+    const card = (
+    <article
+      className="panel fw-record"
+      key={record.id}
+    >
+      <div className="fw-record-head">
+        <div className="wx-record-title">
+          {workspace === "tasks" && (
+            <input
+              type="checkbox"
+              aria-label={"Complete " + record.title}
+              checked={record.status === "completed"}
+              disabled={busy}
+              onChange={event => void quickStatus(
+                record,
+                event.target.checked ? "completed" : "todo",
+              )}
+            />
+          )}
+
+          <h3 data-complete={
+            workspace === "tasks" &&
+            record.status === "completed"
+          }>
+            {record.title}
+          </h3>
+        </div>
+        <span className="fw-status" data-status={record.status}>
+          {formatStatus(record.status)}
+        </span>
+      </div>
+
+      {record.detail && (
+        <p className="muted">
+          {record.detail}
+        </p>
+      )}
+
+      {record.notes && (
+        <div>
+          {["research", "coding", "email", "memory"].includes(workspace) && (
+            <p className="wx-field-caption">{experience.notes}</p>
+          )}
+          <p className="fw-notes">
+            {record.notes}
+          </p>
+        </div>
+      )}
+
+      {record.reference && (
+        <div>
+          <p className="wx-field-caption">{config.reference}</p>
+          <p className="fw-reference">
+            {record.reference}
+          </p>
+        </div>
+      )}
+
+      {record.scheduled_at && (
+        <p className="muted">
+          {new Date(
+            record.scheduled_at,
+          ).toLocaleString()}
+        </p>
+      )}
+
+      <div className="fw-actions">
+        {experience.priority && (
+          <span
+            className="wx-priority"
+            data-priority={record.priority}
+          >
+            {record.priority} priority
+          </span>
+        )}
+
+        {workspace === "jobs" && (
+          <select
+            aria-label={"Application stage for " + record.title}
+            value={record.status}
+            disabled={busy}
+            onChange={event => void quickStatus(
+              record,
+              event.target.value,
+            )}
+          >
+            {config.statuses.map(status => (
+              <option key={status} value={status}>
+                {formatStatus(status)}
+              </option>
+            ))}
+          </select>
+        )}
+
+        {workspace === "approvals" &&
+          record.status === "pending" && (
+          <>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy}
+              onClick={() => void quickStatus(record, "approved")}
+            >
+              Record approval
+            </button>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy}
+              onClick={() => void quickStatus(record, "rejected")}
+            >
+              Record rejection
+            </button>
+          </>
+        )}
+
+        <button
+          className="secondary-button"
+          disabled={busy}
+          onClick={() => edit(record)}
+        >
+          Edit
+        </button>
+
+        <button
+          className="secondary-button fw-delete"
+          disabled={busy}
+          onClick={() => void remove(record)}
+        >
+          {workspace === "memory" ? "Forget" : "Delete"}
+        </button>
+      </div>
+
+    </article>
+    );
+    return workspace === "jobs"
+      ? <ApplicationWorkspace key={record.id} record={record} busy={busy}
+          onBack={() => setFocusedId(null)} overview={card}/>
+      : card;
+  }
+
   return (
     <div className="fw-workspace wx-workspace" data-kind={workspace}>
-      <div className="page-heading">
+      {workspace === "jobs" && !focused && (
+        <header className="career-pipeline-hero">
+          <div>
+            <h2>Applications</h2>
+            <p>Track opportunities and prepare for your next step.</p>
+          </div>
+          <span className="career-pipeline-hero-icon" aria-hidden="true"><BriefcaseBusiness size={34}/></span>
+        </header>
+      )}
+      {workspace !== "jobs" && <div className="page-heading">
         <div className="eyebrow">
           {publicMode
             ? "PUBLIC WORKSPACE"
@@ -550,13 +716,13 @@ export default function FunctionalWorkspace({
           <h1>{editorial[workspace]?.[0] ?? experience.heading}{editorial[workspace] && <><br/><span className="aegis-editorial-gradient">{editorial[workspace][1]}</span></>}</h1>
         </div>
         <p>{config.description}</p>
-      </div>
+      </div>}
 
-      <div className="notice">
+      {workspace !== "jobs" && <div className="notice">
         {publicMode
           ? "Records are saved in your temporary isolated session. Use non-sensitive sample information."
           : "Records stay in your local database. No external actions or AI requests are triggered."}
-      </div>
+      </div>}
 
       <WorkspaceInsights
         workspace={workspace}
@@ -591,7 +757,7 @@ export default function FunctionalWorkspace({
         />
       )}
 
-      <section className="panel fw-controls wx-toolbar">
+      <section className="panel fw-controls wx-toolbar" hidden={!!focused}>
         {workspace !== "calendar" && (
         <button
           className="secondary-button fw-primary"
@@ -822,12 +988,12 @@ export default function FunctionalWorkspace({
         </form>
       )}
 
-      <div className="fw-list-heading">
+      {workspace !== "jobs" && <div className="fw-list-heading">
         <h2>{experience.collection}</h2>
         <span className="muted">
           {visible.length} shown
         </span>
-      </div>
+      </div>}
 
       {busy && records.length === 0 && (
         <p role="status">Loading records...</p>
@@ -851,199 +1017,76 @@ export default function FunctionalWorkspace({
         </section>
       )}
 
-      {workspace === "jobs" && (
-        <nav
-          className="career-stage-board"
-          aria-label="Application stages"
-        >
-          {config.statuses.map(stage => {
-            const count = applicationTotals === null
-              ? null
-              : applicationTotals[stage] ?? 0;
-
-            return (
-              <button
-                type="button"
-                key={stage}
-                aria-pressed={filter === stage}
-                onClick={() => setFilter(
-                  filter === stage ? "all" : stage
-                )}
-              >
-                <span>{formatStatus(stage)}</span>
-                <strong>{busy || count === null ? "—" : count}</strong>
-                <small>
-                  {busy
-                    ? "Loading"
-                    : count === null
-                      ? "Count unavailable"
-                      : count
-                        ? count === 1
-                          ? "Application"
-                          : "Applications"
-                        : "No applications"}
-                </small>
-              </button>
-            );
-          })}
-        </nav>
-      )}
-
-      {((workspace === "jobs" && !busy) || visible.length > 0) && (
-      <WorkspaceCollection
-        workspace={workspace}
-        records={visible}
-        renderRecord={record => (
-          <article
-            className="panel fw-record"
-            key={record.id}
-          >
-            <div className="fw-record-head">
-              <div className="wx-record-title">
-                {workspace === "tasks" && (
-                  <input
-                    type="checkbox"
-                    aria-label={"Complete " + record.title}
-                    checked={record.status === "completed"}
-                    disabled={busy}
-                    onChange={event => void quickStatus(
-                      record,
-                      event.target.checked ? "completed" : "todo",
-                    )}
-                  />
-                )}
-
-                <h3 data-complete={
-                  workspace === "tasks" &&
-                  record.status === "completed"
-                }>
-                  {record.title}
-                </h3>
-              </div>
-              <span className="fw-status" data-status={record.status}>
-                {formatStatus(record.status)}
-              </span>
+      {workspace === "jobs" && !focused && (
+        <section aria-label="Applications">
+          <div className="career-pipeline-heading">
+            <h3>{applicationView === "Board" ? "Pipeline board" : "Application list"}</h3>
+            <div className="fw-actions career-view-toggle" aria-label="Application view">
+            {(["List", "Board"] as const).map(view => (
+              <button type="button" key={view} className="secondary-button" aria-pressed={applicationView === view}
+                onClick={() => setApplicationView(view)}>{view}</button>
+            ))}
+          </div>
+          </div>
+          {applicationView === "List" ? (
+            <div className="career-application-list-view">
+              {!visible.length && !busy && <p className="muted">No applications match this view.</p>}
+              {visible.map(record => (
+                <button type="button" key={record.id} className="career-application-row secondary-button"
+                  onClick={() => setFocusedId(record.id)}>
+                  <span><strong>{record.title}</strong><span>{record.detail}</span></span>
+                  <span>{record.location || "Location unavailable"}</span>
+                  <span className="fw-status" data-status={record.status}>{formatStatus(record.status)}</span>
+                  <span>Updated {new Date(record.updated_at * 1000).toLocaleDateString()}</span>
+                  {record.scheduled_at && <span>Scheduled {new Date(record.scheduled_at).toLocaleDateString()}</span>}
+                </button>
+              ))}
             </div>
-
-            {record.detail && (
-              <p className="muted">
-                {record.detail}
-              </p>
-            )}
-
-            {record.notes && (
-              <div>
-                {["research", "coding", "email", "memory"].includes(workspace) && (
-                  <p className="wx-field-caption">{experience.notes}</p>
-                )}
-                <p className="fw-notes">
-                  {record.notes}
-                </p>
-              </div>
-            )}
-
-            {record.reference && (
-              <div>
-                <p className="wx-field-caption">{config.reference}</p>
-                <p className="fw-reference">
-                  {record.reference}
-                </p>
-              </div>
-            )}
-
-            {record.scheduled_at && (
-              <p className="muted">
-                {new Date(
-                  record.scheduled_at,
-                ).toLocaleString()}
-              </p>
-            )}
-
-            <div className="fw-actions">
-              {experience.priority && (
-                <span
-                  className="wx-priority"
-                  data-priority={record.priority}
-                >
-                  {record.priority} priority
-                </span>
-              )}
-
-              {workspace === "jobs" && (
-                <select
-                  aria-label={"Application stage for " + record.title}
-                  value={record.status}
-                  disabled={busy}
-                  onChange={event => void quickStatus(
-                    record,
-                    event.target.value,
-                  )}
-                >
-                  {config.statuses.map(status => (
-                    <option key={status} value={status}>
-                      {formatStatus(status)}
-                    </option>
+          ) : (
+            <div className="career-application-pipeline" aria-label="Application pipeline" tabIndex={0}>
+              {config.statuses.filter(stage => filter === "all" || filter === stage).map(stage => {
+                const column = visible.filter(record => record.status === stage);
+                const Icon = APPLICATION_STAGE_ICONS[stage as keyof typeof APPLICATION_STAGE_ICONS];
+                const count = query.trim() ? column.length : applicationTotals?.[stage] ?? column.length;
+                return <section key={stage} data-stage={stage} className="career-pipeline-column">
+                  <header className="career-stage-title">
+                    <span className="career-stage-icon" aria-hidden="true"><Icon size={17}/></span>
+                    <h3>{formatStatus(stage)}</h3>
+                    <span className="career-stage-count" aria-label={count + " applications"}>{count}</span>
+                  </header>
+                  {column.map(record => (
+                    <article key={record.id} className="career-pipeline-record">
+                      <button type="button" className="career-record-open"
+                        onClick={() => setFocusedId(record.id)}>
+                        <strong>{record.title}</strong>
+                        <ArrowUpRight size={16} aria-hidden="true"/>
+                        {record.detail && <span>{record.detail}</span>}
+                        {record.location && <small>{record.location}</small>}
+                      </button>
+                      <div className="career-record-footer">
+                        <time dateTime={new Date(record.updated_at * 1000).toISOString()}>
+                          {new Date(record.updated_at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                        </time>
+                        <select aria-label={"Move " + record.title + " to stage"} value={record.status}
+                          disabled={busy} onChange={event => void quickStatus(record, event.target.value)}>
+                          {config.statuses.map(status => <option key={status} value={status}>{formatStatus(status)}</option>)}
+                        </select>
+                      </div>
+                    </article>
                   ))}
-                </select>
-              )}
-
-              {workspace === "approvals" &&
-                record.status === "pending" && (
-                <>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={busy}
-                    onClick={() => void quickStatus(record, "approved")}
-                  >
-                    Record approval
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    disabled={busy}
-                    onClick={() => void quickStatus(record, "rejected")}
-                  >
-                    Record rejection
-                  </button>
-                </>
-              )}
-
-              <button
-                className="secondary-button"
-                disabled={busy}
-                onClick={() => edit(record)}
-              >
-                Edit
-              </button>
-
-              <button
-                className="secondary-button fw-delete"
-                disabled={busy}
-                onClick={() => void remove(record)}
-              >
-                {workspace === "memory" ? "Forget" : "Delete"}
-              </button>
+                  {!column.length && <p className="career-stage-empty muted">No applications</p>}
+                </section>;
+              })}
             </div>
-
-            {workspace === "jobs" && (
-              <ApplicationDocuments
-                key={`${record.id}:${record.revision}`}
-                applicationId={record.id}
-                revision={record.revision}
-                disabled={busy}
-              />
-            )}
-          </article>
-        )}
-      />
-
+          )}
+        </section>
       )}
 
-      <IntegrationPanel
-        workspace={workspace}
+      {(focused || (workspace !== "jobs" && visible.length > 0)) &&
+        <WorkspaceCollection workspace={workspace} records={focused ? [focused] : visible} renderRecord={renderRecord}/>
+      }
 
-      />
+      {workspace !== "jobs" && <IntegrationPanel workspace={workspace}/>}
 
       {nextOffset !== null && (
         <button

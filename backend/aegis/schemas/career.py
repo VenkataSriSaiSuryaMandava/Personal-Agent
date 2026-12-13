@@ -2,6 +2,7 @@
 
 import unicodedata
 from typing import Annotated, Literal
+from datetime import date
 
 from pydantic import (
     BaseModel,
@@ -38,14 +39,79 @@ def clean_text(value: str) -> str:
     return value.strip()
 
 
+class ProfileFields(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    @field_validator("*")
+    @classmethod
+    def validate_text(cls, value):
+        return clean_text(value) if isinstance(value, str) else value
+
+
+class ProfileAddress(ProfileFields):
+    line1: ShortText = ""
+    line2: ShortText = ""
+    city: ShortText = ""
+    region: ShortText = ""
+    country: ShortText = ""
+    postal_code: ShortText = ""
+
+
+class HistoryDates(ProfileFields):
+    start_date: ShortText = ""
+    end_date: ShortText = ""
+    current: bool = False
+
+    @model_validator(mode="after")
+    def validate_dates(self):
+        dates = [date.fromisoformat(value) if value else None
+                 for value in (self.start_date, self.end_date)]
+        if any(parsed and parsed.isoformat() != value
+               for parsed, value in zip(dates, (self.start_date, self.end_date))):
+            raise ValueError("Use YYYY-MM-DD dates")
+        if all(dates) and dates[0] > dates[1] and not self.current:
+            raise ValueError("End date precedes start date")
+        return self
+
+
+class ProfileEducation(HistoryDates):
+    school: ShortText = ""
+    degree: ShortText = ""
+    field: ShortText = ""
+    gpa: float | None = Field(default=None, ge=0, le=100, allow_inf_nan=False)
+    grading_scale: float | None = Field(default=None, gt=0, le=100, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_scale(self):
+        if self.gpa is not None and self.grading_scale is not None and self.gpa > self.grading_scale:
+            raise ValueError("GPA exceeds grading scale")
+        return self
+
+
+class ProfileExperience(HistoryDates):
+    company: ShortText = ""
+    title: ShortText = ""
+    location: ShortText = ""
+    employment_type: Literal["", "full_time", "part_time", "contract", "internship", "temporary", "volunteer", "other"] = ""
+    description: str = Field(default="", max_length=4000)
+
+
+class ProfileProject(ProfileFields):
+    title: ShortText = ""
+    description: str = Field(default="", max_length=4000)
+
+
 class CareerProfile(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     full_name: ShortText = ""
+    first_name: Annotated[str, Field(max_length=149)] = ""
+    last_name: Annotated[str, Field(max_length=150)] = ""
     email: ShortText = ""
     phone: ShortText = ""
     location: ShortText = ""
     headline: ShortText = ""
+    address: ProfileAddress = Field(default_factory=ProfileAddress)
 
     summary: str = Field(default="", max_length=8000)
 
@@ -56,6 +122,9 @@ class CareerProfile(BaseModel):
     education: str = Field(default="", max_length=12000)
     experience: str = Field(default="", max_length=20000)
     projects: str = Field(default="", max_length=12000)
+    education_records: list[ProfileEducation] = Field(default_factory=list, max_length=30)
+    experience_records: list[ProfileExperience] = Field(default_factory=list, max_length=30)
+    project_records: list[ProfileProject] = Field(default_factory=list, max_length=30)
 
     target_roles: list[ShortText] = Field(
         default_factory=list, max_length=30
@@ -100,12 +169,21 @@ class CareerProfile(BaseModel):
 
     @field_validator("*")
     @classmethod
-    def validate_text(cls, value):
+    def validate_text(cls, value, info):
         if isinstance(value, str):
             return clean_text(value)
 
         if isinstance(value, list):
+            if info.field_name not in {"skills", "target_roles", "target_locations"}:
+                return value
             cleaned = [clean_text(item) for item in value]
+            if info.field_name == "skills":
+                unique = {}
+                for item in cleaned:
+                    label = " ".join(item.split())
+                    if label:
+                        unique.setdefault(label.casefold(), label)
+                return list(unique.values())
             return list(dict.fromkeys(
                 item for item in cleaned if item
             ))

@@ -3,6 +3,7 @@
 import hashlib
 import time
 from uuid import uuid4
+from pydantic import ValidationError
 
 from aegis.schemas.career import (
     CareerProfile,
@@ -65,7 +66,7 @@ def get_profile(user_id, path=DATABASE_PATH):
 
 def save_profile(
     user_id, profile, expected_revision,
-    path=DATABASE_PATH,
+    path=DATABASE_PATH, *, update_fields=None,
 ):
     profile = CareerProfile.model_validate(
         profile.model_dump()
@@ -76,8 +77,6 @@ def save_profile(
         or not 0 <= expected_revision < MAX_REVISION
     ):
         raise ValueError("Invalid revision")
-
-    payload = profile.model_dump_json()
 
     with connect(path) as c:
         c.execute("BEGIN IMMEDIATE")
@@ -93,7 +92,21 @@ def save_profile(
         if revision != expected_revision:
             raise CareerConflict()
 
-        if row and row["payload"] == payload:
+        previous = CareerProfile.model_validate_json(row["payload"]) if row else CareerProfile()
+        if update_fields is not None:
+            updated = previous.model_dump()
+            updated.update(profile.model_dump(include=update_fields))
+            try:
+                profile = CareerProfile.model_validate(updated)
+            except ValidationError:
+                raise ValueError("Invalid combined profile fields") from None
+        if profile.first_name or profile.last_name:
+            profile.full_name = " ".join(
+                name for name in (profile.first_name, profile.last_name) if name
+            )
+        payload = profile.model_dump_json()
+
+        if row and previous == profile:
             return {
                 "profile": profile.model_dump(),
                 "revision": revision,

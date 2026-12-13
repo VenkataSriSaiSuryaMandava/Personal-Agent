@@ -94,7 +94,7 @@ export default function AuthGate({
 
   useEffect(() => {
     if (state !== "locked" || !ownerDialog.current?.open) return;
-    const selector = entryPhase === "login" ? (publicMode ? ".aegis-auth-submit" : "#owner-username") : ".aegis-entry-skip";
+    const selector = entryPhase === "login" ? (publicMode ? ".aegis-auth-guest-button" : "#owner-username") : ".aegis-entry-skip";
     ownerDialog.current.querySelector<HTMLElement>(selector)?.focus();
   }, [entryPhase, state, publicMode]);
 
@@ -165,7 +165,7 @@ export default function AuthGate({
   async function login(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (busy) return;
+    if (busy || publicMode) return;
 
     setBusy(true);
     setError("");
@@ -360,7 +360,7 @@ export default function AuthGate({
         ref={ownerDialog}
         className="aegis-film-dialog"
         data-entry-phase={state === "locked" ? entryPhase : "login"}
-        aria-label={publicMode ? "Guest workspace access" : "Secure workspace access"}
+        aria-label="Secure workspace access"
         onCancel={event => {
           if (busy) event.preventDefault();
         }}
@@ -427,7 +427,7 @@ export default function AuthGate({
             : "PRIVATE INTELLIGENCE WORKSPACE"}
         </div>
 
-        <h1>{publicMode ? "Explore Aegis" : "Welcome to Aegis"}</h1>
+        <h1>Welcome to Aegis</h1>
 
         <p>{publicMode
           ? "Explore the functional Aegis workspace with AI disabled."
@@ -448,29 +448,9 @@ export default function AuthGate({
               Retry connection
             </button>
           </>
-        ) : publicMode ? (
-          <>
-            <p>
-              Your workspace is temporary and isolated from other
-              visitors. Use sample information rather than sensitive
-              personal records.
-            </p>
-            {error && (
-              <div role="alert" className="aegis-auth-error">
-                {error}
-              </div>
-            )}
-            <button
-              type="button"
-              className="aegis-auth-submit"
-              disabled={busy}
-              onClick={() => void startPublicSession()}
-            >
-              {busy ? "Starting workspace..." : "Explore as Guest"}
-            </button>
-          </>
         ) : (
           <form onSubmit={login}>
+            {publicMode && <p className="aegis-auth-guest-note">Owner login is unavailable on this deployment. Use Guest access with sample information.</p>}
             <label htmlFor="owner-username">
               Username
             </label>
@@ -488,7 +468,7 @@ export default function AuthGate({
               }
               maxLength={128}
               required
-              disabled={busy}
+              disabled={busy || publicMode}
             />
 
             </div>
@@ -511,7 +491,7 @@ export default function AuthGate({
               }
               maxLength={128}
               required
-              disabled={busy}
+              disabled={busy || publicMode}
             />
               <button
                 type="button"
@@ -520,7 +500,7 @@ export default function AuthGate({
                   ? "Hide password"
                   : "Show password"}
                 aria-pressed={showPassword}
-                disabled={busy}
+                disabled={busy || publicMode}
                 onClick={() => setShowPassword(value => !value)}
               >
                 {showPassword
@@ -538,7 +518,7 @@ export default function AuthGate({
             <button
               type="submit"
               className="aegis-auth-submit"
-              disabled={busy}
+              disabled={busy || publicMode}
             >
               <LockKeyhole size={17} />
               {busy ? "Authenticating..." : "Owner Login"}
@@ -547,7 +527,7 @@ export default function AuthGate({
         )}
 
 
-        {!publicMode && state === "locked" && (
+        {state === "locked" && (
           <div className="aegis-auth-guest">
             <div className="aegis-auth-divider">
               <span>OR</span>
@@ -569,11 +549,6 @@ export default function AuthGate({
           </div>
         )}
 
-        {publicMode && (
-          <div className="aegis-auth-footer">
-            Temporary session · AI disabled
-          </div>
-        )}
           </section>
         </div>
         <div className="aegis-login-base" aria-hidden="true"/>

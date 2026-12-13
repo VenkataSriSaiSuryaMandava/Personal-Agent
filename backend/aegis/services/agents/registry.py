@@ -12,7 +12,7 @@ from pydantic import BaseModel
 from aegis.policy import Action, DataClass
 from aegis.schemas.matching import MatchResult
 from aegis.schemas.workflows import (
-    AgentName,
+    AgentName, MemoryInput, MemoryBudget,
     CapabilityName,
     CompanySummaryInput,
     CompanySummaryResult,
@@ -36,6 +36,12 @@ class Capability:
 
 
 CAPABILITIES = MappingProxyType({
+    "memory.context": Capability(
+        name="memory.context", agent="workflow", version=1,
+        input_model=MemoryInput, output_model=MemoryBudget,
+        action=Action.LOCAL_READ, data_class=DataClass.PERSONAL,
+        guest_allowed=False, retry_safe=True,
+    ),
     "career.refresh_source": Capability(
         name="career.refresh_source",
         agent="discovery",

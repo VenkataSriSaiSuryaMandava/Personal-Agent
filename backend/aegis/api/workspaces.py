@@ -125,6 +125,30 @@ async def read_payload(request, schema):
         deny(422, "Invalid workspace record")
 
 
+@router.post("/memory/context")
+async def memory_context(request: Request, user_id: int = Depends(authorize)):
+    from aegis.schemas.workflows import MemoryInput
+    from aegis.security.gateway import ProviderUnavailable
+    from aegis.services.agents.memory import prepare
+    from aegis.services.agents.permissions import CapabilityDenied
+    from aegis.storage.settings import SettingsUnavailable
+
+    selection = await read_payload(request, MemoryInput)
+    if await run_in_threadpool(authorize, request) != user_id:
+        deny(403, "Owner required")
+    try:
+        result = await run_in_threadpool(execute, prepare, user_id, selection)
+    except CapabilityDenied:
+        deny(403, "Memory context unavailable")
+    except LookupError:
+        deny(404, "Selection unavailable")
+    except (ProviderUnavailable, SettingsUnavailable):
+        deny(503, "Context unavailable")
+    if await run_in_threadpool(authorize, request) != user_id:
+        deny(403, "Owner required")
+    return respond(result)
+
+
 @router.get("/summary")
 def summary(
     request: Request,

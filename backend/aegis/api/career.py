@@ -204,6 +204,7 @@ async def update_profile(
         user_id,
         record,
         payload.expected_revision,
+        update_fields=payload.model_fields_set - {"expected_revision"},
     ))
 
 
