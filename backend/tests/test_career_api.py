@@ -283,3 +283,70 @@ def test_audit_failure_rolls_back_resume(
 
     assert upload(client).status_code == 503
     assert career.list_resumes(1, path) == []
+
+
+def test_shared_structured_profile_keeps_legacy_and_rejects_stale_writes(authenticated_environment):
+    client, _, _, path, _ = authenticated_environment
+    from aegis.storage.database import connect
+
+    with connect(path) as database:
+        database.execute("""
+            INSERT INTO career_profiles (user_id, payload, revision, created_at, updated_at)
+            VALUES (1, '{"full_name":"Legacy Candidate","location":"Berlin","target_roles":["Engineer"],
+            "education":"Original education notes","experience":"Original experience notes",
+            "projects":"Original project notes","headline":"Saved headline"}', 1, 10, 10)
+        """)
+
+    main = client.get(BASE + "/profile").json()
+    career = client.get(BASE + "/profile").json()
+    result = client.patch(BASE + "/profile", json={
+        "expected_revision": main["revision"],
+        "first_name": "Synthetic", "last_name": "Candidate",
+        "address": {"city": "Montréal", "country": "Canada", "postal_code": "H2X 1Y4"},
+    })
+    assert result.status_code == 200
+    assert result.json()["profile"]["full_name"] == "Synthetic Candidate"
+    assert client.patch(BASE + "/profile", json={
+        "expected_revision": career["revision"], "phone": "+1 555 0100",
+    }).status_code == 409
+
+    updated = client.patch(BASE + "/profile", json={
+        "expected_revision": result.json()["revision"],
+        "education_records": [
+            {"school": "Synthetic College", "degree": "BSc", "gpa": 3.7, "grading_scale": 4},
+            {"school": "Synthetic University", "field": "Computing", "current": True},
+        ],
+        "experience_records": [
+            {"company": "Synthetic One", "title": "Engineer", "start_date": "2020-02-03"},
+            {"company": "Synthetic Two", "title": "Lead", "employment_type": "contract"},
+        ],
+        "project_records": [{"title": "Synthetic project", "description": "Original description"}],
+        "skills": [" SQL ", "sql", "Data   analysis", "data analysis"],
+    })
+    assert updated.status_code == 200
+    result = client.patch(BASE + "/profile", json={
+        "expected_revision": updated.json()["revision"],
+        "project_records": [{"title": "Synthetic project", "description": "Edited description"}],
+    })
+    assert result.status_code == 200
+    saved = client.get(BASE + "/profile").json()["profile"]
+    assert saved["address"]["postal_code"] == "H2X 1Y4"
+    assert saved["skills"] == ["SQL", "Data analysis"]
+    assert saved["target_roles"] == ["Engineer"]
+    assert saved["headline"] == "Saved headline"
+    assert (saved["education"], saved["experience"], saved["projects"]) == (
+        "Original education notes", "Original experience notes", "Original project notes",
+    )
+    assert len(saved["education_records"]) == len(saved["experience_records"]) == 2
+    assert saved["project_records"][0]["description"] == "Edited description"
+
+
+def test_structured_profile_rejects_invalid_gpa_and_date_order(authenticated_environment):
+    client, _, _, _, _ = authenticated_environment
+    for changes in (
+        {"education_records": [{"gpa": 4.5, "grading_scale": 4}]},
+        {"experience_records": [{"start_date": "2025-05-01", "end_date": "2024-01-01"}]},
+        {"experience_records": [{"start_date": "2025-02-30"}]},
+    ):
+        assert client.patch(BASE + "/profile", json={"expected_revision": 0, **changes}).status_code == 422
+    assert client.get(BASE + "/profile").json()["revision"] == 0

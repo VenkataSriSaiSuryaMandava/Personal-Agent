@@ -191,6 +191,8 @@ def test_schema_v7_migration(
         for table in TABLES:
             c.execute("DROP TABLE " + table)
 
+        # Remove schema 13 before historical migration.
+        c.execute("DROP TABLE submission_approvals")
         c.execute("DROP TABLE application_documents")
         c.execute("DROP TABLE job_import_references")
         c.execute("DROP TABLE discovery_provider_throttle")
@@ -199,6 +201,7 @@ def test_schema_v7_migration(
         c.execute("DROP TABLE workflow_events")
         c.execute("DROP TABLE workflow_steps")
         c.execute("DROP TABLE workflow_runs")
+        c.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         c.execute("PRAGMA user_version = 7")
 
         existing_tables = [
@@ -224,7 +227,7 @@ def test_schema_v7_migration(
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 15
 
         for table, records in before.items():
             assert [
@@ -260,6 +263,7 @@ def test_migration_rollback(
         c.execute("DROP TABLE workflow_events")
         c.execute("DROP TABLE workflow_steps")
         c.execute("DROP TABLE workflow_runs")
+        c.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         c.execute("PRAGMA user_version = 7")
 
     with pytest.raises(sqlite3.OperationalError):

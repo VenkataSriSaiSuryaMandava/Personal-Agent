@@ -68,7 +68,14 @@ def listing_indicators(job):
                 "The cached listing has no job description.",
         })
 
-    if job.get("provider") == "manual":
+    web_import = job.get("provider") == "manual" and job.get("board") == "web-imports"
+    if web_import:
+        warnings.append({
+            "code": "web_import",
+            "severity": "information",
+            "message": "Retrieved from a public job webpage. Employer identity and posting availability are not independently verified.",
+        })
+    elif job.get("provider") == "manual":
         warnings.append({
             "code": "manual_import",
             "severity": "information",
@@ -92,17 +99,26 @@ def listing_indicators(job):
         if field == "apply_url" and not value:
             continue
 
-        if not safe_link(
-            value,
-            job["provider"],
-            job["board"],
-            job["external_id"],
-        ):
+        if web_import and field == "posting_url":
+            # Syntax-only validation, not a new network request or trust claim.
+            from aegis.services.public_job_page import validate_url, PageRejected
+            try:
+                validate_url(value)
+                valid_link = True
+            except PageRejected:
+                valid_link = False
+        else:
+            valid_link = bool(safe_link(
+                value, job["provider"], job["board"], job["external_id"],
+            ))
+        if not valid_link:
             warnings.append({
                 "code": "unsafe_" + field,
                 "severity": "warning",
                 "message":
-                    "The link did not pass provider URL validation.",
+                    ("The web reference did not pass HTTPS URL checks."
+                     if web_import and field == "posting_url" else
+                     "The link did not pass provider URL validation."),
             })
 
     for code, pattern, message in WARNING_RULES:
@@ -148,7 +164,7 @@ def get_company_intelligence(
             FROM job_sources
             WHERE user_id = ?
                 AND id = ?
-                AND enabled = 1
+                AND enabled = 1 AND import_only = 0
         """, (user_id, source_id)).fetchone()
 
         if source is None:

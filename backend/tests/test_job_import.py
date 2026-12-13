@@ -204,7 +204,7 @@ def test_unsupported_import_fallback(authenticated_environment):
 
     result = resolve_cached_job(1, url, path)
 
-    assert result["result"] == "manual_required"
+    assert result["result"] == "retrieval_required"
     assert result["original_url"] == url
     assert result["job"] is None
     assert result["provider"] is None
@@ -277,32 +277,41 @@ def test_import_reuses_secure_refresh(
     assert calls == [("greenhouse", "import-fixture")]
 
 
-def test_import_requires_configured_source(
-    authenticated_environment, monkeypatch,
-):
-    from aegis.services import job_refresh
+def test_import_without_configured_source(authenticated_environment, monkeypatch):
+    from aegis.schemas.discovery import JobListing, JobSourceInput
+    from aegis.services import job_fetcher
     from aegis.services.job_import import retrieve_import_job
     from aegis.storage import discovery
+    from aegis.storage.database import connect
 
     _, _, _, path, _ = authenticated_environment
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("Unexpected network retrieval")
-
-    monkeypatch.setattr(
-        job_refresh, "fetch_jobs", forbidden,
-    )
-
+    calls = []
+    def fetch(source):
+        calls.append((source.provider, source.board))
+        return [JobListing(external_id="123", title="Engineer", location="San Francisco, CA",
+                           posting_url=IMPORT_URL, description="Python"),
+                JobListing(external_id="456", title="Other", location="San Francisco, CA",
+                           posting_url=IMPORT_URL.replace("123", "456"))]
+    monkeypatch.setattr(job_fetcher, "fetch_jobs", fetch)
     before = discovery.list_sources(1, path)
-
-    result = retrieve_import_job(
-        1, IMPORT_URL, path,
-        check_session=lambda: None,
-    )
-
-    assert result["result"] == "configuration_required"
-    assert result["reason"] == "source_not_configured"
+    first = retrieve_import_job(1, IMPORT_URL, path, check_session=lambda: None)
+    assert first["result"] == "imported" and first["created"]
+    second = retrieve_import_job(1, IMPORT_URL, path, check_session=lambda: None)
+    assert second["job"]["id"] == first["job"]["id"]
+    assert calls == [("greenhouse", "import-fixture")]
+    from aegis.services.career_intelligence import analyze_job
+    assert analyze_job(1, first["job"]["id"], path)["company"] is None
+    assert discovery.list_jobs(1, path)["jobs"][0]["id"] == first["job"]["id"]
     assert discovery.list_sources(1, path) == before
+    with connect(path) as c:
+        assert c.execute("SELECT COUNT(*) FROM job_listings").fetchone()[0] == 1
+        assert c.execute("SELECT import_only FROM job_sources").fetchone()[0] == 1
+    with pytest.raises(discovery.SourceNotFound):
+        discovery.get_source(1, first["job"]["source_id"], path)
+    promoted = discovery.create_source(1, JobSourceInput(provider="greenhouse",
+        board="import-fixture", company="Confirmed company"), path)
+    assert promoted["id"] == first["job"]["source_id"]
+    assert discovery.get_job(1, first["job"]["id"], path)["company"] == "Confirmed company"
 
 
 def test_import_guest_network_denied(
@@ -383,29 +392,125 @@ def test_import_posting_not_found(
     assert result["original_url"] == IMPORT_URL
 
 
-def test_import_unsupported_never_fetches(
+
+def test_unknown_domain_web_import(
     authenticated_environment, monkeypatch,
 ):
-    from aegis.services import job_refresh
+    from aegis.services import public_job_page
+    from aegis.services.job_import import retrieve_import_job
+    from aegis.storage.discovery import save_job
+
+    _, _, _, path, _ = authenticated_environment
+
+    calls = []
+
+    def fetch(url, *, check_permission):
+        check_permission()
+        calls.append(url)
+
+        return {
+            "title": "Software Engineer",
+            "company": "Example Employer",
+            "description": "Develop and maintain software.",
+            "location": "Seattle, WA, US",
+            "employment_type": "FULL_TIME",
+            "work_mode": "unknown",
+        }
+
+    monkeypatch.setattr(
+        public_job_page,
+        "retrieve_bounded",
+        fetch,
+    )
+
+    url = "https://careers.example.com/jobs/123"
+
+    first = retrieve_import_job(
+        1, url, path,
+        check_session=lambda: None,
+    )
+
+    assert first["result"] == "imported"
+    assert first["job"]["board"] == "web-imports"
+    assert first["job"]["import_origin"] == "web"
+    assert first["job"]["company"] == "Example Employer"
+    assert first["job"]["location"] == "Seattle, WA, US"
+    assert first["job"]["posting_url"] == url
+
+    second = retrieve_import_job(
+        1, url, path,
+        check_session=lambda: None,
+    )
+
+    assert second["result"] == "existing"
+    assert second["job"]["id"] == first["job"]["id"]
+    assert calls == [url]
+
+    save_job(1, first["job"]["id"], path)
+
+
+def test_amazon_url_aliases_reuse_listing_and_application(
+    authenticated_environment, monkeypatch,
+):
+    from aegis.services import public_job_page
+
+    client, _, _, _, _ = authenticated_environment
+    calls = []
+
+    def fetch(url, *, check_permission):
+        check_permission()
+        calls.append(url)
+        return {
+            "title": "Synthetic Engineer", "company": "Amazon",
+            "description": "Develop and maintain software.", "location": "Seattle, WA",
+            "employment_type": "", "work_mode": "unknown",
+        }
+
+    monkeypatch.setattr(public_job_page, "retrieve_bounded", fetch)
+    api = "/api/v1/career"
+    canonical = "https://www.amazon.jobs/en/jobs/123/synthetic-engineer"
+    alias = "https://amazon.jobs/en-US/jobs/123/renamed-role/?source=qa"
+    first = client.post(api + "/import", json={"action": "retrieve", "original_url": canonical}).json()["job"]
+    saved = client.post(api + "/job", json={"id": first["id"]}).json()
+    result = client.post(api + "/import", json={"action": "retrieve", "original_url": alias}).json()
+    assert result["result"] == "existing"
+    assert result["job"]["id"] == first["id"]
+    assert result["job"]["application_id"] == saved["application_id"]
+    assert result["job"]["import_origin"] == "web"
+    assert {item["original_url"] for item in result["job"]["imported_references"]} == {canonical, alias}
+    other = "https://www.amazon.jobs/en/jobs/1234/synthetic-engineer"
+    assert client.post(api + "/import", json={"action": "retrieve", "original_url": other}).json()["result"] == "imported"
+    assert calls == [canonical, other]
+
+
+def test_unknown_domain_guest_denied(
+    authenticated_environment, monkeypatch,
+):
+    from aegis.services import public_job_page
     from aegis.services.job_import import retrieve_import_job
 
     _, _, _, path, _ = authenticated_environment
 
+    monkeypatch.setenv("AEGIS_PUBLIC_DEMO", "1")
+
     def forbidden(*args, **kwargs):
-        pytest.fail("Unexpected network retrieval")
+        pytest.fail("Guest attempted external retrieval")
 
     monkeypatch.setattr(
-        job_refresh, "fetch_jobs", forbidden,
+        public_job_page,
+        "retrieve_bounded",
+        forbidden,
     )
 
     result = retrieve_import_job(
         1,
-        "https://www.linkedin.com/jobs/view/123",
+        "https://careers.example.com/jobs/123",
         path,
         check_session=lambda: None,
     )
 
-    assert result["result"] == "manual_required"
+    assert result["reason"] == "owner_retrieval_required"
+
 
 
 def manual_fixture():
@@ -575,7 +680,6 @@ def test_manual_import_preserves_existing_provider_job(
         "https://127.0.0.1/private",
         "https://169.254.169.254/latest/meta-data/",
         "https://a.internal/private",
-        "https://example.com/",
         "https://example.com//private",
         "https://user@example.com/jobs/123",
         "https://example.com:443/jobs/123",
@@ -2004,3 +2108,42 @@ def test_discover_conflicting_applications_stay_separate(
         assert not connection.execute(
             "PRAGMA foreign_key_check"
         ).fetchall()
+
+
+def test_web_redirect_persists_submitted_and_final_url(authenticated_environment, monkeypatch):
+    from aegis.services import public_job_page
+
+    client, _, _, _, _ = authenticated_environment
+    short = "https://unfamiliar.example/?jobId=71"
+    final = "https://different-employer.example/positions/71?locale=en"
+    calls = []
+
+    def retrieve(url, *, check_permission):
+        check_permission()
+        calls.append(url)
+        return {"title": "Synthetic job", "company": "Synthetic Employer",
+                "description": "Responsibilities and requirements for the synthetic job.",
+                "location": "", "work_mode": "unknown", "employment_type": "", "final_url": final}
+
+    monkeypatch.setattr(public_job_page, "retrieve_bounded", retrieve)
+    endpoint = "/api/v1/career/import"
+    first = client.post(endpoint, json={"action": "retrieve", "original_url": short})
+    assert first.status_code == 200
+    job = first.json()["job"]
+    assert job["posting_url"] == final
+    assert [entry["original_url"] for entry in job["imported_references"]] == [short]
+    for url in (short, final):
+        response = client.post(endpoint, json={"action": "retrieve", "original_url": url})
+        assert response.status_code == 200
+        assert response.json()["job"]["id"] == job["id"]
+    assert calls == [short]
+
+def test_google_public_posting_normalizes_only_recognized_locators():
+    from aegis.services.web_job_import import google_public_posting
+
+    posting = "99666669294494406-software-engineer"
+    public = f"https://www.google.com/about/careers/applications/jobs/results/{posting}"
+    account = f"https://www.google.com/about/careers/applications/u/0/jobs/results/{posting}?q=private"
+    assert google_public_posting(account) == ("99666669294494406", public)
+    assert google_public_posting("https://accounts.google.com/jobs/results/" + posting) is None
+    assert google_public_posting(public + "/apply") is None

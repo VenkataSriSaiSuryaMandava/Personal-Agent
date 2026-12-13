@@ -196,6 +196,7 @@ class JobImportInput(BaseModel):
         min_length=1, max_length=2000,
     )
     manual: ManualJobInput | None = None
+    analyze_public: bool = False
 
 
 class ManualJobAction(BaseModel):

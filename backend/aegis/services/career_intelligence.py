@@ -44,14 +44,40 @@ def analyze_job(
         name: job[name]
         for name in JobListing.model_fields
     })
+    if "assessment_description" in job:
+        # Matching uses only confirmed headings and source wording.
+        assessed_listing = listing.model_copy(update={"description": job["assessment_description"]})
+    else:
+        assessed_listing = listing
 
     result = match_job(
         profile,
-        listing,
+        assessed_listing,
         resume_text=(
             resume["extracted_text"] if resume else ""
         ),
     )
+
+    resume_alignment = None
+    if resume and resume["extracted_text"].strip() and listing.description.strip():
+        # Use the same local vocabulary, but never count profile-only claims
+        # or interpret a resume mention as an independently verified skill.
+        resume_result = match_job(
+            CareerProfile(), assessed_listing,
+            resume_text=resume["extracted_text"], resume_only=True,
+        )
+        groups = {}
+        for importance in ("required", "preferred", "unspecified"):
+            items = [item for item in resume_result.qualifications
+                     if item.importance == importance]
+            groups[importance] = {
+                "identified": len(items),
+                "mentioned": sum(item.status == "resume_mention" for item in items),
+            }
+        resume_alignment = {
+            "groups": groups,
+            "review_items": resume_result.review_items,
+        }
 
     provenance = MatchProvenance(
         listing_id=identifier,
@@ -78,6 +104,7 @@ def analyze_job(
         None
         if (
             job["provider"] == "manual"
+            or job.get("import_only")
             or job["provider"] in PROVIDER_INTERVALS
         )
         else get_company_intelligence(
@@ -102,6 +129,7 @@ def analyze_job(
             if resume else None
         ),
         "matching": result.model_dump(),
+        "resume_alignment": resume_alignment,
         "company": company,
         "listing_review": listing_indicators(job),
         "listing_last_seen_at": job["last_seen_at"],

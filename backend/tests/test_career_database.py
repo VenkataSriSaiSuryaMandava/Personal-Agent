@@ -22,7 +22,7 @@ def test_career_schema(authenticated_environment):
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 15
 
         tables = {
             row[0]
@@ -44,6 +44,9 @@ def test_v6_migration_preserves_existing_data(
     _, _, _, path, _ = authenticated_environment
 
     with connect(path) as c:
+        # Remove schema 13 tables before simulating schema 6.
+        c.execute("DROP TABLE submission_approvals")
+
         for table in (
             "job_application_links",
             "job_listings",
@@ -61,6 +64,7 @@ def test_v6_migration_preserves_existing_data(
         c.execute("DROP TABLE application_documents")
         c.execute("DROP TABLE job_import_references")
         c.execute("DROP TABLE discovery_provider_throttle")
+        c.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         c.execute("PRAGMA user_version = 6")
 
         before = [
@@ -81,7 +85,7 @@ def test_v6_migration_preserves_existing_data(
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 15
 
         assert [
             tuple(row)

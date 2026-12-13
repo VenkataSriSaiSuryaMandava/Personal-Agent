@@ -401,7 +401,7 @@ def test_public_storage_metadata(environment):
     result = response.json()
 
     assert result["database"] == "sqlite"
-    assert result["schema_version"] == 11
+    assert result["schema_version"] == 15
     assert result["integrity"] == "ok"
     assert result["local_only"] is False
     assert result["encrypted_by_application"] is False
@@ -591,3 +591,11 @@ def test_guest_workflow_capacity(environment):
         )
 
         assert result.status_code == expected
+
+
+def test_guest_candidate_ai_denied(environment):
+    client, gateway = environment
+    headers = visitor(client, gateway)
+    for endpoint in ("preview", "execute"):
+        assert client.post("/api/v1/career/candidate-ai/" + endpoint,
+                           headers=headers, json={}).status_code == 403

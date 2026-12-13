@@ -506,7 +506,7 @@ def test_authenticated_document_round_trip(
         "application_id": application_id,
         "kind": "tailored_resume",
         "title": "Synthetic tailored resume",
-        "content": "Synthetic tailored content",
+        "content": "  Synthetic & tailored\n\n• Evidence stays in order.\n",
         "source_resume_id": resume_id,
         "expected_resume_revision": 1,
         "expected_profile_revision": 0,
@@ -555,9 +555,7 @@ def test_authenticated_document_round_trip(
         )
 
         assert detail.status_code == 200
-        assert detail.json()["content"] == (
-            "Synthetic tailored content"
-        )
+        assert detail.json()["content"] == saved["content"]
 
         wrong_application = client.get(
             "/api/v1/career/application-document",
@@ -596,3 +594,125 @@ def test_authenticated_document_round_trip(
         assert connection.execute(
             "SELECT COUNT(*) FROM application_documents"
         ).fetchone()[0] == 2
+
+
+def test_document_context_loads_only_its_linked_posting(document_database):
+    from aegis.schemas.discovery import ManualJobInput
+    from aegis.services.job_import import create_manual_job
+    from aegis.storage.discovery import save_job
+
+    path, _, applications, _ = document_database
+    description = "Qualifications:\nPython and SQL.\n" + "Relevant evidence. " * 500
+    job = create_manual_job(
+        1, ManualJobInput(
+            original_url="https://example.com/jobs/123",
+            title="Synthetic Engineer",
+            company="Synthetic Employer",
+            description=description,
+        ), path,
+    )["job"]
+    application_id = save_job(1, job["id"], path)["application_id"]
+
+    context = documents.document_context(1, application_id, path)
+    assert context["job"] == {
+        "role": "Synthetic Engineer",
+        "company": "Synthetic Employer",
+        "description": description.strip(),
+    }
+    assert len(context["job"]["description"]) > 8000
+    assert documents.document_context(
+        1, applications[0], path,
+    )["job"]["description"] == ""
+    with pytest.raises(CareerNotFound):
+        documents.document_context(2, application_id, path)
+
+
+def test_inactive_master_cannot_be_used_to_save(document_database):
+    path, resume_id, applications, _ = document_database
+    with connect(path) as connection:
+        connection.execute(
+            "UPDATE resume_versions SET is_active = 0 WHERE id = ?",
+            (resume_id,),
+        )
+
+    with pytest.raises(CareerConflict):
+        create(document_database)
+
+    assert documents.list_documents(1, applications[0], path) == []
+
+
+
+def test_submission_readiness_without_resume(
+    document_database,
+):
+    path, _, applications, _ = document_database
+
+    context = documents.document_context(
+        1, applications[0], path,
+    )
+
+    readiness = context["submission"]
+
+    assert readiness["ready"] is False
+    assert readiness["resume"] is None
+    assert "tailored_resume_missing" in readiness["blockers"]
+    assert "submission_adapter_unavailable" in readiness["blockers"]
+
+
+def test_submission_readiness_uses_saved_resume(
+    document_database,
+):
+    path, _, applications, _ = document_database
+
+    create(document_database, content="First version")
+    latest = create(
+        document_database,
+        content="Second version",
+    )
+
+    result = documents.document_context(
+        1, applications[0], path,
+    )["submission"]
+
+    assert result["resume"]["id"] == latest["id"]
+    assert result["resume"]["version"] == latest["version"]
+    assert "content" not in result["resume"]
+    assert "tailored_resume_missing" not in result["blockers"]
+    assert result["ready"] is False
+
+
+def test_submission_readiness_emergency_stop(
+    document_database, monkeypatch,
+):
+    path, _, applications, _ = document_database
+
+    monkeypatch.setenv("AEGIS_EMERGENCY_STOP", "1")
+
+    result = documents.document_context(
+        1, applications[0], path,
+    )["submission"]
+
+    assert "emergency_stop" in result["blockers"]
+    assert result["ready"] is False
+
+
+def test_submission_readiness_changed_application(
+    document_database,
+):
+    path, _, applications, _ = document_database
+
+    create(document_database)
+
+    with connect(path) as connection:
+        connection.execute("""
+            UPDATE workspace_records
+            SET revision = revision + 1
+            WHERE id = ?
+        """, (applications[0],))
+
+    result = documents.document_context(
+        1, applications[0], path,
+    )["submission"]
+
+    assert "application_changed" in result["blockers"]
+    assert result["ready"] is False

@@ -70,6 +70,9 @@ def test_version_one_migration_preserves_data(database_path):
 
     with connect(database_path) as connection:
 
+        # Remove schema 13 before historical migration.
+        connection.execute("DROP TABLE job_intelligence")
+        connection.execute("DROP TABLE submission_approvals")
         connection.execute("DROP TABLE IF EXISTS application_documents")
         connection.execute("DROP TABLE IF EXISTS job_import_references")
         connection.execute("DROP TABLE IF EXISTS discovery_provider_throttle")
@@ -105,6 +108,7 @@ def test_version_one_migration_preserves_data(database_path):
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute("PRAGMA user_version = 1")
 
     initialize_database(database_path)

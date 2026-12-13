@@ -55,7 +55,7 @@ def test_schema_and_round_trip(database):
     with connect(database) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 11
+        ).fetchone()[0] == 15
 
     assert storage.get_snapshot(1, database) is None
 

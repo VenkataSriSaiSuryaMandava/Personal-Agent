@@ -6,6 +6,7 @@ import unicodedata
 
 from uuid import UUID, uuid4
 
+from aegis.schemas.workspaces import WorkspaceRecord
 from aegis.storage.database import DATABASE_PATH, connect
 from aegis.storage.career import CareerNotFound, CareerConflict
 
@@ -48,7 +49,7 @@ def validate_text(value, maximum):
 
 def application_row(connection, user_id, application_id):
     row = connection.execute("""
-        SELECT id, revision
+        SELECT id, revision, payload
         FROM workspace_records
         WHERE user_id = ?
             AND id = ?
@@ -126,7 +127,7 @@ def create_document(
         )
 
         resume = connection.execute("""
-            SELECT id, revision, sha256
+            SELECT id, revision, sha256, is_active
             FROM resume_versions
             WHERE user_id = ? AND id = ?
         """, (
@@ -149,6 +150,7 @@ def create_document(
         if (
             application["revision"]
                 != expected_application_revision
+            or resume["is_active"] != 1
             or resume["revision"]
                 != expected_resume_revision
             or profile_revision
@@ -301,6 +303,34 @@ def list_documents(
 
 
 
+def linked_job_description(connection, user_id, application_id, reference):
+    """Resolve saved listing identities within the current workspace."""
+    from aegis.services.public_job_intelligence import assessment_text
+    from aegis.storage.job_intelligence import get_intelligence
+
+    rows = connection.execute("""
+        SELECT j.id, j.description, j.posting_url
+        FROM job_application_links a
+        JOIN job_sources s ON s.user_id = a.user_id
+            AND s.provider = a.provider AND s.board = a.board
+        JOIN job_listings j ON j.source_id = s.id
+            AND j.user_id = a.user_id AND j.external_id = a.external_id
+        WHERE a.user_id = ? AND a.application_id = ?
+            AND trim(j.description) != ''
+        ORDER BY (j.posting_url = ?) DESC, j.id
+        LIMIT 2
+    """, (user_id, application_id, reference)).fetchall()
+
+    if not rows:
+        return ""
+    if len(rows) == 1 or rows[0]["posting_url"] == reference != rows[1]["posting_url"]:
+        row = rows[0]
+        intelligence = get_intelligence(connection, user_id, row["id"], row["description"])
+        return assessment_text(row["description"], intelligence)
+    return ""
+
+
+
 def document_context(
     user_id, application_id, path=DATABASE_PATH,
 ):
@@ -312,6 +342,11 @@ def document_context(
 
         application = application_row(
             connection, user_id, application_id,
+        )
+
+        record = WorkspaceRecord.model_validate_json(application["payload"])
+        description = linked_job_description(
+            connection, user_id, application_id, record.reference,
         )
 
         profile = connection.execute("""
@@ -343,8 +378,25 @@ def document_context(
             ORDER BY kind, version DESC
         """, (user_id, application_id)).fetchall()
 
+        from aegis.storage.submission_readiness import (
+            submission_readiness,
+        )
+
+        submission = submission_readiness(
+            connection,
+            user_id,
+            application,
+            rows,
+        )
+
     return {
+        "submission": submission,
         "application_id": application_id,
+        "job": {
+            "role": record.title,
+            "company": record.detail,
+            "description": description,
+        },
         "application_revision": application["revision"],
         "profile_revision": profile["revision"] if profile else 0,
         "master_resume": dict(resume) if resume else None,
