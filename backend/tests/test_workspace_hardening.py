@@ -413,6 +413,7 @@ def test_v5_to_v6_preserves_records(
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE scheduled_execution_grants")
         connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute(
             "PRAGMA user_version = 5"
@@ -433,7 +434,7 @@ def test_v5_to_v6_preserves_records(
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 15
+        ).fetchone()[0] == 16
 
         assert connection.execute(
             "PRAGMA integrity_check"

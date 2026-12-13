@@ -184,9 +184,12 @@ def create_record(
     record: WorkspaceRecord,
     path: Path = DATABASE_PATH,
 ):
-    record = validate_record(
-        workspace, record
-    )
+    if workspace == "tasks":
+        from aegis.distributed.tasks_host import prepare_task
+
+        record = prepare_task("create", record)
+    else:
+        record = validate_record(workspace, record)
 
     identifier = str(uuid4())
     now = int(time.time())
@@ -225,9 +228,17 @@ def update_record(
     expected_revision: int,
     path: Path = DATABASE_PATH,
 ):
-    record = validate_record(
-        workspace, record
-    )
+    if workspace == "tasks":
+        from aegis.distributed.tasks_host import prepare_task
+
+        if expected_revision >= 9007199254740991:
+            raise RecordConflict()
+
+        record = prepare_task(
+            "update", record, expected_revision,
+        )
+    else:
+        record = validate_record(workspace, record)
 
     with connect(path) as connection:
         connection.execute("BEGIN IMMEDIATE")

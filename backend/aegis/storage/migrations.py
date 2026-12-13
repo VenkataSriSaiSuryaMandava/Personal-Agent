@@ -10,7 +10,7 @@ from aegis.storage.database import (
 from aegis.storage.settings import ApplicationSettings
 
 
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 
 def initialize_database(
@@ -1253,3 +1253,43 @@ def initialize_database(
             """)
             connection.execute("CREATE INDEX idx_candidate_ai_created ON candidate_ai_grants(user_id, created_at)")
             connection.execute("PRAGMA user_version = 15")
+            version = 15
+
+        if version == 15:
+            connection.execute("""
+                CREATE TABLE scheduled_execution_grants (
+                    user_id INTEGER NOT NULL
+                        CHECK (user_id = 1),
+                    run_id TEXT NOT NULL,
+                    capability TEXT NOT NULL
+                        CHECK (capability = 'memory.context'),
+                    capability_version INTEGER NOT NULL
+                        CHECK (capability_version = 1),
+                    input_digest TEXT NOT NULL
+                        CHECK (length(input_digest) = 64),
+                    settings_revision INTEGER NOT NULL
+                        CHECK (settings_revision >= 1),
+                    scheduled_at INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    revoked_at INTEGER,
+                    CHECK (scheduled_at > created_at),
+                    CHECK (expires_at > scheduled_at),
+                    CHECK (expires_at <= scheduled_at + 86400),
+                    PRIMARY KEY (user_id, run_id),
+                    FOREIGN KEY (user_id, run_id)
+                        REFERENCES workflow_runs(user_id, id)
+                        ON DELETE CASCADE
+                )
+            """)
+
+            connection.execute("""
+                CREATE INDEX idx_scheduled_grants_due
+                ON scheduled_execution_grants(
+                    user_id,
+                    scheduled_at,
+                    expires_at
+                )
+            """)
+
+            connection.execute("PRAGMA user_version = 16")

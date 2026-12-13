@@ -84,7 +84,7 @@ def test_schema_integrity(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 15
+        ).fetchone()[0] == 16
 
         assert connection.execute(
             "PRAGMA integrity_check"
@@ -392,6 +392,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
     with connect(path) as connection:
         # Remove schema 13 before historical migration.
         connection.execute("DROP TABLE submission_approvals")
+        connection.execute("DROP TABLE scheduled_execution_grants")
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
@@ -433,7 +434,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 15
+        ).fetchone()[0] == 16
 
         for table, records in before.items():
             assert [
@@ -466,6 +467,7 @@ def test_v9_migration_collision_rolls_back(workflow_database):
     path, _ = workflow_database
 
     with connect(path) as connection:
+        connection.execute("DROP TABLE scheduled_execution_grants")
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
 
@@ -861,3 +863,78 @@ def test_memory_workflow_revision_pinning(workflow_database):
             ),
             path,
         )
+
+
+
+def test_v15_migration_preserves_records(workflow_database):
+    path, source_id = workflow_database
+
+    storage.create_workflow(
+        1, request_for(source_id), path,
+    )
+
+    with connect(path) as connection:
+        connection.execute(
+            "DROP TABLE scheduled_execution_grants"
+        )
+        connection.execute(
+            "PRAGMA user_version = 15"
+        )
+
+        names = [
+            row[0]
+            for row in connection.execute("""
+                SELECT name
+                FROM sqlite_master
+                WHERE type = 'table'
+                  AND name NOT LIKE 'sqlite_%'
+                ORDER BY name
+            """)
+        ]
+
+        before = {
+            name: sorted(
+                [
+                    tuple(row)
+                    for row in connection.execute(
+                        'SELECT * FROM "' + name + '"'
+                    )
+                ],
+                key=repr,
+            )
+            for name in names
+        }
+
+    initialize_database(path)
+    initialize_database(path)
+
+    with connect(path) as connection:
+        assert connection.execute(
+            "PRAGMA user_version"
+        ).fetchone()[0] == 16
+
+        for name, records in before.items():
+            current = sorted(
+                [
+                    tuple(row)
+                    for row in connection.execute(
+                        'SELECT * FROM "' + name + '"'
+                    )
+                ],
+                key=repr,
+            )
+
+            assert current == records, name
+
+        assert connection.execute("""
+            SELECT COUNT(*)
+            FROM scheduled_execution_grants
+        """).fetchone()[0] == 0
+
+        assert connection.execute(
+            "PRAGMA integrity_check"
+        ).fetchone()[0] == "ok"
+
+        assert not connection.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall()

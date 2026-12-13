@@ -38,16 +38,37 @@ async def cleanup_public_sessions():
 @asynccontextmanager
 async def lifespan(app):
     task = None
+    scheduler_task = None
+    scheduler_stop = asyncio.Event()
 
     if public_runtime():
         task = asyncio.create_task(
             cleanup_public_sessions()
         )
+    else:
+        from aegis.services.agents.background_scheduler import (
+            enabled,
+            run_loop,
+        )
+
+        if enabled():
+            scheduler_task = asyncio.create_task(
+                run_loop(
+                    auth.service.path,
+                    scheduler_stop,
+                )
+            )
 
     try:
         yield
 
     finally:
+        if scheduler_task is not None:
+            # Stop accepting new cycles and allow the current
+            # bounded operation to finish before shutdown.
+            scheduler_stop.set()
+            await scheduler_task
+
         if task is not None:
             task.cancel()
 

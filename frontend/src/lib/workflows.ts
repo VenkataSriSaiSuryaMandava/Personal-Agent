@@ -33,12 +33,18 @@ export interface WorkflowStep {
   capability: string;
   status: WorkflowStatus;
   attempt_count: number;
+  available_at: number;
   error_code: string | null;
   output: Record<string, unknown> | null;
 }
 
 export interface WorkflowDetail extends WorkflowRun {
   steps: WorkflowStep[];
+  schedule_authorization?: {
+    scheduled_at: number;
+    expires_at: number;
+    status: "authorized" | "revoked" | "expired" | "invalidated";
+  } | null;
 }
 
 export interface WorkflowEvent {
@@ -143,6 +149,7 @@ export function createWorkflow(
   targetId: string,
   requestKey: string,
   expectedRevision?: number,
+  scheduledAt?: number,
 ) {
   if (
     workflowType === "memory_context" &&
@@ -150,6 +157,20 @@ export function createWorkflow(
       expectedRevision === undefined || expectedRevision < 1)
   ) {
     throw new Error("Select a valid memory revision.");
+  }
+
+  const now = Math.floor(Date.now() / 1000);
+
+  if (
+    scheduledAt !== undefined &&
+    (
+      workflowType !== "memory_context" ||
+      !Number.isSafeInteger(scheduledAt) ||
+      scheduledAt <= now ||
+      scheduledAt > now + 30 * 86400
+    )
+  ) {
+    throw new Error("Choose a future time within 30 days.");
   }
 
   return request<WorkflowRun>(BASE, {
@@ -161,11 +182,41 @@ export function createWorkflow(
       workflow_type: workflowType,
       target_id: validId(targetId),
       request_key: validId(requestKey),
+      ...(scheduledAt !== undefined
+        ? { scheduled_at: scheduledAt }
+        : {}),
       ...(workflowType === "memory_context"
         ? { expected_revision: expectedRevision }
         : {}),
     }),
   });
+}
+
+export function authorizeScheduledWorkflow(run: WorkflowRun) {
+  return request<{
+    status: "authorized";
+    scheduled_at: number;
+    expires_at: number;
+  }>(
+    BASE + "/" + validId(run.id) + "/schedule/authorize",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        expected_revision: run.revision,
+        approve: true,
+      }),
+    },
+  );
+}
+
+export function revokeScheduledWorkflow(id: string) {
+  return request<{ status: "revoked" }>(
+    BASE + "/" + validId(id) + "/schedule/revoke",
+    { method: "POST" },
+  );
 }
 
 export function executeWorkflow(id: string) {

@@ -45,6 +45,10 @@ services:
     environment:
       AEGIS_CONTEXT_SERVICE: "1"
       AEGIS_MEMORY_SERVICE: "1"
+      AEGIS_ASSISTANT_SERVICE: "1"
+      AEGIS_TASKS_SERVICE: "1"
+      AEGIS_SCHEDULER_SERVICE: "1"
+      AEGIS_BACKGROUND_SCHEDULER: "1"
       AEGIS_DISTRIBUTED_INFERENCE: "1"
       GEMINI_API_KEY: ""
       GROQ_API_KEY: ""
@@ -57,10 +61,19 @@ services:
       - {type: volume, source: dispatch, target: /dispatch, volume: {nocopy: true}}
       - {type: volume, source: context-ipc, target: /context-ipc, read_only: true, volume: {nocopy: true}}
       - {type: volume, source: memory-ipc, target: /memory-ipc, read_only: true, volume: {nocopy: true}}
+      - {type: volume, source: assistant-ipc, target: /assistant-ipc, read_only: true, volume: {nocopy: true}}
+      - {type: volume, source: tasks-ipc, target: /tasks-ipc, read_only: true, volume: {nocopy: true}}
+      - {type: volume, source: scheduler-ipc, target: /scheduler-ipc, read_only: true, volume: {nocopy: true}}
     depends_on:
       context:
         condition: service_healthy
       memory:
+        condition: service_healthy
+      assistant:
+        condition: service_healthy
+      tasks:
+        condition: service_healthy
+      scheduler:
         condition: service_healthy
       ai-gateway:
         condition: service_healthy
@@ -93,6 +106,90 @@ services:
       timeout: 7s
       start_period: 10s
       retries: 3
+
+  assistant:
+    <<: *worker
+    command: [python, -m, aegis.distributed.assistant_server]
+    network_mode: none
+    volumes:
+      - {type: volume, source: assistant-ipc, target: /assistant-ipc, volume: {nocopy: true}}
+    healthcheck:
+      test: [CMD, python, -m, aegis.distributed.assistant_host]
+      interval: 30s
+      start_interval: 2s
+      timeout: 7s
+      start_period: 10s
+      retries: 3
+
+  tasks:
+    <<: *worker
+    command: [python, -m, aegis.distributed.tasks_server]
+    network_mode: none
+    volumes:
+      - {type: volume, source: tasks-ipc, target: /tasks-ipc, volume: {nocopy: true}}
+    healthcheck:
+      test: [CMD, python, -m, aegis.distributed.tasks_host]
+      interval: 30s
+      start_interval: 2s
+      timeout: 7s
+      start_period: 10s
+      retries: 3
+
+  scheduler:
+    <<: *worker
+    command: [python, -m, aegis.distributed.scheduler_server]
+    network_mode: none
+    volumes:
+      - {type: volume, source: scheduler-ipc, target: /scheduler-ipc, volume: {nocopy: true}}
+    healthcheck:
+      test: [CMD, python, -m, aegis.distributed.scheduler_host]
+      interval: 30s
+      start_interval: 2s
+      timeout: 7s
+      start_period: 10s
+      retries: 3
+
+  provision-scheduler:
+    <<: *worker
+    profiles: [setup]
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    cap_add: [CHOWN]
+    healthcheck:
+      disable: true
+    entrypoint: [python, -I, /provision_scheduler.py]
+    volumes:
+      - ./deploy/provision_scheduler.py:/provision_scheduler.py:ro
+      - {type: volume, source: scheduler-ipc, target: /scheduler-ipc, volume: {nocopy: true}}
+
+  provision-tasks:
+    <<: *worker
+    profiles: [setup]
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    cap_add: [CHOWN]
+    healthcheck:
+      disable: true
+    entrypoint: [python, -I, /provision_tasks.py]
+    volumes:
+      - ./deploy/provision_tasks.py:/provision_tasks.py:ro
+      - {type: volume, source: tasks-ipc, target: /tasks-ipc, volume: {nocopy: true}}
+
+  provision-assistant:
+    <<: *worker
+    profiles: [setup]
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    cap_add: [CHOWN]
+    healthcheck:
+      disable: true
+    entrypoint: [python, -I, /provision_assistant.py]
+    volumes:
+      - ./deploy/provision_assistant.py:/provision_assistant.py:ro
+      - {type: volume, source: assistant-ipc, target: /assistant-ipc, volume: {nocopy: true}}
 
   provision-memory:
     <<: *worker
@@ -176,6 +273,9 @@ networks:
 volumes:
   context-ipc:
   memory-ipc:
+  assistant-ipc:
+  tasks-ipc:
+  scheduler-ipc:
   dispatch:
   rpc-server:
   rpc-client:

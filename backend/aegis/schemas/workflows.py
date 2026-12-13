@@ -102,6 +102,11 @@ class WorkflowCreate(StrictContract):
     ]
     target_id: UUID = Field(strict=False)
     request_key: UUID = Field(strict=False)
+    scheduled_at: int | None = Field(
+        default=None,
+        ge=1,
+        le=253402300799,
+    )
     expected_revision: int | None = Field(
         default=None, ge=1, le=9007199254740991,
     )

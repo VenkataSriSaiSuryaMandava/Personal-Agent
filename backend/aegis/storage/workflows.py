@@ -136,6 +136,15 @@ def create_workflow(user_id, request, path):
 
     now = int(time.time())
 
+    if request.scheduled_at is not None and guest:
+        raise ValueError("Scheduling unavailable")
+
+    available_at = (
+        request.scheduled_at
+        if request.scheduled_at is not None
+        else now
+    )
+
     with connect(path) as connection:
         connection.execute("BEGIN IMMEDIATE")
 
@@ -154,6 +163,44 @@ def create_workflow(user_id, request, path):
         if existing is not None:
             if existing["target_id"] != target:
                 raise WorkflowConflict()
+
+            if request.scheduled_at is not None:
+                scheduled = connection.execute(
+                    """
+                    SELECT available_at, attempt_count
+                    FROM workflow_steps
+                    WHERE user_id = ? AND run_id = ?
+                      AND step_key = 'initial'
+                    """,
+                    (user_id, existing["id"]),
+                ).fetchone()
+
+                if (
+                    scheduled is None
+                    or scheduled["attempt_count"] != 0
+                    or scheduled["available_at"]
+                        != request.scheduled_at
+                ):
+                    raise WorkflowConflict()
+
+            elif existing["status"] == "queued":
+                scheduled = connection.execute(
+                    """
+                    SELECT available_at, attempt_count
+                    FROM workflow_steps
+                    WHERE user_id = ? AND run_id = ?
+                      AND step_key = 'initial'
+                    """,
+                    (user_id, existing["id"]),
+                ).fetchone()
+
+                if (
+                    scheduled is not None
+                    and scheduled["attempt_count"] == 0
+                    and scheduled["available_at"]
+                        != existing["created_at"]
+                ):
+                    raise WorkflowConflict()
 
             if (
                 request.workflow_type == "memory_context"
@@ -228,6 +275,10 @@ def create_workflow(user_id, request, path):
             and target_row["revision"] != request.expected_revision
         ):
             raise WorkflowConflict()
+
+        if request.scheduled_at is not None:
+            if not now < available_at <= now + 30 * 86400:
+                raise ValueError("Invalid scheduling horizon")
 
         parameters = {input_field: target}
 
@@ -312,7 +363,7 @@ def create_workflow(user_id, request, path):
             capability.name,
             capability.version,
             payload,
-            now,
+            available_at,
             now,
             now,
         ))
@@ -323,6 +374,14 @@ def create_workflow(user_id, request, path):
             run_id,
             "workflow.created",
         )
+
+        if request.scheduled_at is not None:
+            append_event(
+                connection,
+                user_id,
+                run_id,
+                "workflow.scheduled",
+            )
 
         return dict(
             select_run(connection, user_id, run_id)
@@ -341,7 +400,7 @@ def get_workflow(user_id, run_id, path):
             SELECT id, step_key, capability,
                    capability_version, status,
                    attempt_count, error_code,
-                   output_payload,
+                   output_payload, available_at,
                    created_at, updated_at
             FROM workflow_steps
             WHERE user_id = ? AND run_id = ?
@@ -366,6 +425,39 @@ def get_workflow(user_id, run_id, path):
             steps.append(step)
 
         run["steps"] = steps
+
+        grant = connection.execute("""
+            SELECT scheduled_at, expires_at,
+                   revoked_at, settings_revision
+            FROM scheduled_execution_grants
+            WHERE user_id = ? AND run_id = ?
+        """, (user_id, run["id"])).fetchone()
+
+        run["schedule_authorization"] = None
+
+        if grant is not None:
+            from aegis.storage.settings import _read_settings
+
+            settings = _read_settings(connection)
+            now = int(time.time())
+
+            if grant["revoked_at"] is not None:
+                state = "revoked"
+            elif now >= grant["expires_at"]:
+                state = "expired"
+            elif (
+                settings.settings.emergency_stop
+                or settings.revision != grant["settings_revision"]
+            ):
+                state = "invalidated"
+            else:
+                state = "authorized"
+
+            run["schedule_authorization"] = {
+                "scheduled_at": grant["scheduled_at"],
+                "expires_at": grant["expires_at"],
+                "status": state,
+            }
 
         return run
 
@@ -619,7 +711,29 @@ def recover_expired(connection, user_id, run_id, now):
     )
 
 
-def claim_workflow(user_id, run_id, path):
+def require_execution_mode(
+    connection, user_id, run_id, scheduled,
+):
+    from aegis.services.agents.permissions import CapabilityDenied
+
+    if type(scheduled) is not bool:
+        raise ValueError("Invalid execution mode")
+
+    grant = connection.execute("""
+        SELECT 1
+        FROM scheduled_execution_grants
+        WHERE user_id = ? AND run_id = ?
+    """, (user_id, run_id)).fetchone()
+
+    if not scheduled and grant is not None:
+        raise CapabilityDenied(
+            "Scheduled authorization path required"
+        )
+
+
+def claim_workflow(
+    user_id, run_id, path, *, scheduled=False,
+):
     """Atomically lease one queued operation."""
 
     run_id = canonical_id(run_id)
@@ -628,11 +742,29 @@ def claim_workflow(user_id, run_id, path):
         connection.execute("BEGIN IMMEDIATE")
         now = int(time.time())
 
+        require_execution_mode(
+            connection, user_id, run_id, scheduled,
+        )
+
+        if scheduled:
+            from aegis.services.agents.scheduled_grants import (
+                validate_in_transaction,
+            )
+
+            validate_in_transaction(
+                connection, user_id, run_id,
+            )
+
         recover_expired(
             connection, user_id, run_id, now,
         )
 
         run = select_run(connection, user_id, run_id)
+
+        if scheduled and run["status"] == "queued":
+            validate_in_transaction(
+                connection, user_id, run_id,
+            )
 
         if (
             run["status"] != "queued"
@@ -704,6 +836,7 @@ def finish_workflow(
     *,
     output=None,
     error_code=None,
+    scheduled=False,
 ):
     """Commit only the result of the current lease holder."""
 
@@ -757,6 +890,26 @@ def finish_workflow(
             or step["lease_expires_at"] <= now
         ):
             raise WorkflowLeaseLost()
+
+        require_execution_mode(
+            connection, user_id, run_id, scheduled,
+        )
+
+        if scheduled and not run["cancellation_requested"]:
+            from aegis.services.agents.scheduled_grants import (
+                validate_in_transaction,
+            )
+            from aegis.services.agents.permissions import (
+                CapabilityDenied,
+            )
+
+            try:
+                validate_in_transaction(
+                    connection, user_id, run_id,
+                )
+            except CapabilityDenied:
+                payload = None
+                error_code = "permission_denied"
 
         if run["cancellation_requested"]:
             status = "cancelled"
