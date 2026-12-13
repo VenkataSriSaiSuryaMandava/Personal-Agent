@@ -1,0 +1,39 @@
+name: aegis-a1
+x-foundation: &foundation
+  profiles: [foundation]
+  network_mode: none
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 96m
+  pids_limit: 32
+  healthcheck:
+    test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)"]
+    interval: 5s
+    timeout: 3s
+    retries: 5
+services:
+  api-gateway:
+    <<: *foundation
+    build:
+      context: ./services/a1
+      args:
+        SERVICE: api-gateway
+  orchestrator:
+    <<: *foundation
+    build:
+      context: ./services/a1
+      args:
+        SERVICE: orchestrator
+  skill-tool:
+    <<: *foundation
+    build:
+      context: ./services/a1
+      args:
+        SERVICE: skill-tool
+  career:
+    <<: *foundation
+    build:
+      context: ./services/a1
+      args:
+        SERVICE: career

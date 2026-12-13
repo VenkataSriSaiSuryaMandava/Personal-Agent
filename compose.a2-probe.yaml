@@ -1,0 +1,20 @@
+name: aegis-a2-probe
+services:
+  career:
+    build:
+      context: ./services/a2
+      dockerfile: Dockerfile.probe
+    environment:
+      AEGIS_SERVICE: career
+    volumes:
+      - ${AEGIS_PROBE_CONFIG:?set isolated probe config}:/config:ro
+      - ${AEGIS_PROBE_STATE:?set isolated probe state}:/state
+    networks: [probe]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 96m
+    pids_limit: 32
+networks:
+  probe:
+    internal: true
