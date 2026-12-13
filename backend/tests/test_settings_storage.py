@@ -38,7 +38,7 @@ def test_schema_version(settings_database):
 
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 15
+        ).fetchone()[0] == 16
 
 
 def test_default_settings(settings_database):
@@ -333,6 +333,7 @@ def test_migration_from_version_two_preserves_owner(
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE scheduled_execution_grants")
         connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute("PRAGMA user_version = 2")
 
@@ -364,6 +365,7 @@ def test_migration_failure_rolls_back(settings_database):
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE scheduled_execution_grants")
         connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute("PRAGMA user_version = 2")
 

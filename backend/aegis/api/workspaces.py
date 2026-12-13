@@ -32,6 +32,7 @@ from aegis.schemas.workspaces import (
 )
 
 from aegis.storage import workspaces as storage
+from aegis.distributed.tasks_host import TasksUnavailable
 
 
 router = APIRouter(
@@ -46,6 +47,9 @@ def execute(operation, *args):
             *args,
             path=request_database(auth.service.path),
         )
+
+    except TasksUnavailable:
+        deny(503, "Tasks service unavailable")
 
     except storage.RecordNotFound:
         deny(404, "Workspace record not found")

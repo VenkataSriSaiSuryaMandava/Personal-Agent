@@ -239,6 +239,7 @@ def test_migration_preserves_owner_and_settings(db):
         connection.execute("DROP TABLE application_documents")
         connection.execute("DROP TABLE job_import_references")
         connection.execute("DROP TABLE discovery_provider_throttle")
+        connection.execute("DROP TABLE scheduled_execution_grants")
         connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute(
             "PRAGMA user_version = 3"
@@ -260,7 +261,7 @@ def test_migration_preserves_owner_and_settings(db):
             "SELECT COUNT(*) FROM users"
         ).fetchone()[0]
 
-    assert version == 15
+    assert version == 16
     assert owner_count == 1
 
 

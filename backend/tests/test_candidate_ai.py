@@ -118,10 +118,11 @@ def test_schema_upgrade_preserves_rows(env):
     path=env[3]
     with connect(path) as c:
         original={table:[tuple(row) for row in c.execute('SELECT * FROM '+table)] for table in ('users','resume_versions','job_listings','application_settings')}
+        c.execute("DROP TABLE scheduled_execution_grants")
         c.execute('DROP TABLE candidate_ai_grants');c.execute('PRAGMA user_version=14')
     initialize_database(path);initialize_database(path)
     with connect(path) as c:
-        assert c.execute('PRAGMA user_version').fetchone()[0]==15
+        assert c.execute('PRAGMA user_version').fetchone()[0]==16
         assert c.execute('PRAGMA integrity_check').fetchone()[0]=='ok'
         assert not c.execute('PRAGMA foreign_key_check').fetchall()
         assert all([tuple(row) for row in c.execute('SELECT * FROM '+table)]==rows for table,rows in original.items())

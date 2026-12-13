@@ -19,7 +19,9 @@ type Endpoint =
   | "detail"
   | "events"
   | "cancel"
-  | "execute";
+  | "execute"
+  | "schedule/authorize"
+  | "schedule/revoke";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -30,6 +32,8 @@ const METHODS: Record<Endpoint, string[]> = {
   events: ["GET"],
   cancel: ["POST"],
   execute: ["POST"],
+  "schedule/authorize": ["POST"],
+  "schedule/revoke": ["POST"],
 };
 
 async function boundedText(
@@ -190,7 +194,8 @@ export async function workflowGateway(
 
   if (
     request.method === "POST" &&
-    endpoint !== "execute"
+    endpoint !== "execute" &&
+    endpoint !== "schedule/revoke"
   ) {
     const media = request.headers
       .get("content-type")
@@ -221,7 +226,10 @@ export async function workflowGateway(
     headers.set("Content-Type", "application/json");
   }
 
-  if (endpoint === "execute") {
+  if (
+    endpoint === "execute" ||
+    endpoint === "schedule/revoke"
+  ) {
     if (request.headers.has("content-encoding")) {
       return authResponse(
         { detail: "Unsupported content encoding" }, 415,

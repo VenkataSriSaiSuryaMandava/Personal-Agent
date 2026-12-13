@@ -293,6 +293,99 @@ async def create(
     )
 
 
+@router.post("/{run_id}/schedule/authorize")
+async def authorize_scheduled_workflow(
+    run_id: str,
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.schemas.scheduled_grants import ScheduleAuthorization
+    from aegis.services.agents import scheduled_grants
+
+    no_query(request)
+    identifier = valid_id(run_id)
+
+    payload = await read_payload(
+        request, ScheduleAuthorization, BODY_LIMIT,
+    )
+
+    def operation():
+        reauthorize(request, user_id)
+
+        return execute(
+            scheduled_grants.authorize,
+            user_id,
+            identifier,
+            payload.expected_revision,
+            token=auth.read_session_token(request),
+        )
+
+    return respond(
+        await run_in_threadpool(operation)
+    )
+
+
+@router.post("/{run_id}/schedule/revoke")
+async def revoke_scheduled_workflow(
+    run_id: str,
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.services.agents import scheduled_grants
+
+    no_query(request)
+    identifier = valid_id(run_id)
+
+    async for chunk in request.stream():
+        if chunk:
+            deny(422, "Unexpected revocation body")
+
+    def operation():
+        reauthorize(request, user_id)
+
+        try:
+            return execute(
+                scheduled_grants.revoke,
+                user_id,
+                identifier,
+                token=auth.read_session_token(request),
+            )
+
+        except LookupError:
+            deny(404, "Scheduled authorization unavailable")
+
+    return respond(
+        await run_in_threadpool(operation)
+    )
+
+
+@router.get("/scheduler/due")
+def scheduler_due(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.services.agents.scheduling import inspect_due
+
+    validate_query(request, {"limit"})
+
+    reauthorize(request, user_id)
+
+    try:
+        result = execute(
+            inspect_due,
+            user_id,
+            limit=number(
+                request, "limit", 10, 1, 10,
+            ),
+        )
+    except LookupError:
+        deny(409, "Scheduling state changed; reload")
+
+    reauthorize(request, user_id)
+
+    return respond(result)
+
+
 @router.get("/{run_id}")
 def detail(
     run_id: str,

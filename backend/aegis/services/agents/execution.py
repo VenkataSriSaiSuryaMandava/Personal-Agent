@@ -9,6 +9,7 @@ from aegis.services.agents.permissions import (
     authorize_workflow_capability,
 )
 from aegis.services.agents.registry import resolve_capability
+from aegis.distributed.assistant_host import prepare_plan
 from aegis.storage import workflows as storage
 from aegis.storage.settings import load_settings
 
@@ -27,6 +28,7 @@ def execute_workflow(
     *,
     reauthorize,
     handlers,
+    scheduled=False,
 ):
     """Execute using trusted server-provided handlers.
 
@@ -34,6 +36,9 @@ def execute_workflow(
     a server-selected database path. Neither is supplied
     by a model or an untrusted request payload.
     """
+
+    if type(scheduled) is not bool:
+        raise ValueError("Invalid execution mode")
 
     if not EXECUTION_SLOT.acquire(blocking=False):
         raise WorkflowBusy()
@@ -62,6 +67,11 @@ def execute_workflow(
 
         step = run["steps"][0]
 
+        if scheduled and expected != "memory.context":
+            raise CapabilityDenied(
+                "Scheduled capability unavailable"
+            )
+
         if expected != step["capability"]:
             raise CapabilityDenied(
                 "Invalid workflow capability"
@@ -86,10 +96,26 @@ def execute_workflow(
                 "Capability unavailable"
             )
 
+        # Only registered workflow metadata leaves this process.
+        # Planning never grants execution permission.
+        prepare_plan(
+            run["workflow_type"],
+            expected,
+            step["capability_version"],
+        )
+
         reauthorize()
+
+        authorize_workflow_capability(
+            expected,
+            emergency_stop=load_settings(path)
+                .settings.emergency_stop,
+            scoped_grant=True,
+        )
 
         claimed = storage.claim_workflow(
             user_id, run_id, path,
+            scheduled=scheduled,
         )
 
         if claimed is None:
@@ -141,6 +167,13 @@ def execute_workflow(
                     "Invalid workflow target"
                 )
 
+            if scheduled:
+                from aegis.services.agents.scheduled_grants import (
+                    validate,
+                )
+
+                validate(user_id, run_id, path)
+
             raw = handlers[expected](
                 user_id, parameters, path,
             )
@@ -171,9 +204,17 @@ def execute_workflow(
             output = None
             error = "operation_failed"
 
-        # A revoked or expired session cannot persist a
-        # successful result. Its lease can be recovered later.
-        reauthorize()
+        # Manual execution requires a live session.
+        # Scheduled execution may finalize a denied operation,
+        # but its output must never survive grant revocation.
+        if scheduled:
+            try:
+                reauthorize()
+            except CapabilityDenied:
+                output = None
+                error = "permission_denied"
+        else:
+            reauthorize()
 
         try:
             authorize_workflow_capability(
@@ -195,6 +236,7 @@ def execute_workflow(
             path,
             output=output,
             error_code=error,
+            scheduled=scheduled,
         )
 
         return storage.get_workflow(

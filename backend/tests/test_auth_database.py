@@ -108,6 +108,7 @@ def test_version_one_migration_preserves_data(database_path):
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
         connection.execute("DROP TABLE workflow_runs")
+        connection.execute("DROP TABLE scheduled_execution_grants")
         connection.execute("DROP TABLE IF EXISTS candidate_ai_grants")
         connection.execute("PRAGMA user_version = 1")
 

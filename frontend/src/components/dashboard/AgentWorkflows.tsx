@@ -14,6 +14,8 @@ import {
 } from "lucide-react";
 
 import {
+  authorizeScheduledWorkflow,
+  revokeScheduledWorkflow,
   cancelWorkflow,
   createWorkflow,
   executeWorkflow,
@@ -66,6 +68,9 @@ export default function AgentWorkflows({
     useState<WorkflowTarget[]>([]);
 
   const [target, setTarget] = useState("");
+  const [scheduleTime, setScheduleTime] = useState("");
+  const [approveSchedule, setApproveSchedule] = useState(false);
+  const [clockSeconds, setClockSeconds] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [targetLoading, setTargetLoading] =
@@ -79,10 +84,21 @@ export default function AgentWorkflows({
   const mounted = useRef(false);
   const operation = useRef(false);
 
+  useEffect(() => {
+    if (guest) return;
+
+    const timer = window.setInterval(() => {
+      setClockSeconds(Math.floor(Date.now() / 1000));
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [guest]);
+
   const requestKey = useRef<{
     type: WorkflowType;
     target: string;
     revision?: number;
+    scheduledAt?: number;
     key: string;
   } | null>(null);
 
@@ -161,6 +177,8 @@ export default function AgentWorkflows({
     if (mounted.current) {
       setDetail(record);
       setEvents(history.events);
+      setApproveSchedule(false);
+      setClockSeconds(Math.floor(Date.now() / 1000));
     }
   }
 
@@ -192,16 +210,36 @@ export default function AgentWorkflows({
 
     const revision = selected.revision;
 
+    const scheduledAt =
+      !guest && type === "memory_context" && scheduleTime
+        ? Math.floor(new Date(scheduleTime).getTime() / 1000)
+        : undefined;
+
+    const now = Math.floor(Date.now() / 1000);
+
+    if (
+      scheduledAt !== undefined &&
+      (
+        !Number.isSafeInteger(scheduledAt) ||
+        scheduledAt <= now ||
+        scheduledAt > now + 30 * 86400
+      )
+    ) {
+      throw new Error("Choose a future time within 30 days.");
+    }
+
     if (
       !requestKey.current ||
       requestKey.current.type !== type ||
       requestKey.current.target !== target ||
-      requestKey.current.revision !== revision
+      requestKey.current.revision !== revision ||
+      requestKey.current.scheduledAt !== scheduledAt
     ) {
       requestKey.current = {
         type,
         target,
         revision,
+        scheduledAt,
         key: crypto.randomUUID(),
       };
     }
@@ -211,9 +249,11 @@ export default function AgentWorkflows({
       target,
       requestKey.current.key,
       revision,
+      scheduledAt,
     );
 
     requestKey.current = null;
+    setScheduleTime("");
 
     await refresh();
     await inspect(created.id);
@@ -262,7 +302,7 @@ export default function AgentWorkflows({
           <span className="eyebrow">AGENT DIAGNOSTICS</span>
           <h2><Workflow size={20}/> Workflows</h2>
           <p className="muted">
-            Inspect and manually test registered local capabilities.
+            Manage local workflows and authorized scheduled operations.
           </p>
         </div>
 
@@ -279,7 +319,7 @@ export default function AgentWorkflows({
       <p className="aw-notice">
         {guest
           ? "Temporary isolated workflows. AI and external actions are disabled."
-          : "Local operations only. Scheduled execution is not yet enabled."}
+          : "Only explicitly authorized local memory workflows qualify for unattended execution."}
       </p>
 
       {error && <p role="alert">{error}</p>}
@@ -297,6 +337,8 @@ export default function AgentWorkflows({
             <select
               value={type}
               onChange={event => {
+                setScheduleTime("");
+                setApproveSchedule(false);
                 setTargetLoading(true);
                 setTargetError("");
                 setTargets([]);
@@ -350,12 +392,25 @@ export default function AgentWorkflows({
             </select>
           </label>
 
+          {!guest && type === "memory_context" && (
+            <label>
+              Schedule time (optional, local time)
+              <input
+                type="datetime-local"
+                value={scheduleTime}
+                onChange={event => setScheduleTime(event.target.value)}
+              />
+            </label>
+          )}
+
           <button
             type="submit"
             className="secondary-button"
             disabled={!target || targetLoading}
           >
-            Create workflow
+            {!guest && type === "memory_context" && scheduleTime
+              ? "Create scheduled workflow"
+              : "Create workflow"}
           </button>
         </fieldset>
       </form>
@@ -424,9 +479,109 @@ export default function AgentWorkflows({
                 Status: {detail.status.replaceAll("_", " ")}
               </p>
 
+              {!guest &&
+                detail.workflow_type === "memory_context" &&
+                (
+                  detail.schedule_authorization ||
+                  (
+                    detail.steps[0]?.attempt_count === 0 &&
+                    detail.steps[0]?.available_at > detail.created_at
+                  )
+                ) && (
+                  <div className="aw-step">
+                    <strong>Scheduled execution</strong>
+
+                    <p>
+                      Scheduled time: {formatTime(
+                        detail.schedule_authorization?.scheduled_at ??
+                          detail.steps[0].available_at
+                      )}
+                    </p>
+
+                    <p role="status">
+                      Authorization: {
+                        detail.schedule_authorization?.status ??
+                        "Not authorized"
+                      }
+                    </p>
+
+                    {detail.schedule_authorization && (
+                      <p className="muted">
+                        Expires: {formatTime(
+                          detail.schedule_authorization.expires_at
+                        )}
+                      </p>
+                    )}
+
+                    {!detail.schedule_authorization &&
+                      detail.status === "queued" &&
+                      clockSeconds > 0 &&
+                      detail.steps[0]?.available_at > clockSeconds && (
+                        <>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={approveSchedule}
+                              disabled={busy}
+                              onChange={event =>
+                                setApproveSchedule(event.target.checked)}
+                            />
+                            Authorize this memory revision to run
+                            unattended, including after logout.
+                          </label>
+
+                          <p className="muted">
+                            Local preparation only. No provider
+                            requests or external actions.
+                          </p>
+
+                          <button
+                            type="button"
+                            className="secondary-button"
+                            disabled={busy || !approveSchedule}
+                            onClick={() => void perform(async () => {
+                              await authorizeScheduledWorkflow(detail);
+                              setApproveSchedule(false);
+                              await refresh();
+                              await inspect(detail.id);
+                            })}
+                          >
+                            Authorize scheduled execution
+                          </button>
+                        </>
+                      )}
+
+                    {detail.schedule_authorization?.status === "authorized" &&
+                      (detail.status === "queued" ||
+                        detail.status === "running") && (
+                        <button
+                          type="button"
+                          className="secondary-button"
+                          disabled={busy}
+                          onClick={() => void perform(async () => {
+                            await revokeScheduledWorkflow(detail.id);
+                            await refresh();
+                            await inspect(detail.id);
+                          })}
+                        >
+                          Revoke authorization
+                        </button>
+                      )}
+                  </div>
+                )}
+
               <div className="aw-actions">
                 {(detail.status === "queued" ||
-                  detail.status === "running") && (
+                  detail.status === "running") &&
+                  !detail.schedule_authorization &&
+                  (
+                    detail.status === "running" ||
+                    guest ||
+                    (
+                      clockSeconds > 0 &&
+                      detail.steps[0]?.available_at <= clockSeconds
+                    )
+                  ) && (
                   <button
                     type="button"
                     className="secondary-button"

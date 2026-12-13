@@ -1,5 +1,168 @@
 # Aegis master project handover
 
+## 2026-12-12 · B3 nine-service activation and acceptance
+
+This checkpoint supersedes earlier service counts, database schema,
+scheduler availability and development priorities.
+
+Production remains v0.4.0. Local development targets v0.5.0.
+Reviewed base: 89dd5b3f5f41b241a26c022890c4ccfe8b36596e.
+
+### Active architecture
+
+Nine healthy services on OrbStack:
+
+- Next.js frontend.
+- Private Owner FastAPI backend.
+- Isolated Guest backend.
+- AI inference gateway.
+- Context/MCP worker.
+- Memory ranking worker.
+- Assistant planning worker.
+- Tasks validation worker.
+- Scheduler selection worker.
+
+Assistant, Tasks and Scheduler use dedicated Unix IPC volumes.
+Workers are networkless and have no private database mounts.
+Owner backend retains persistence, authorization and execution authority.
+Separate deployment units do not imply independent database ownership.
+
+Assistant MCP supports registered planning and catalog tools with
+hash-pinned skills, bounded sessions and exact response verification.
+Tasks mutations use reviewed validation contracts and absolute IPC deadlines.
+Scheduler selection receives bounded workflow metadata, not private content.
+
+### Scheduled execution
+
+Owner can create a scheduled local memory workflow, explicitly authorize
+it, inspect its status, revoke authorization or cancel execution.
+
+Durable grants bind the selected memory revision, exact workflow input,
+capability version, schedule, expiry and settings revision.
+A live Owner session is checked within the authorization transaction.
+Session tokens are not persisted in grants.
+
+Explicit grants survive normal logout. Claim and result persistence
+require transactional grant validation. Revocation, cancellation,
+expiration and emergency stop prevent successful unauthorized output.
+Manual execution cannot bypass an existing scheduled grant.
+
+The background controller runs in the Owner application lifespan.
+The local connected overlay enables a 15-second polling interval,
+with at most one execution per cycle and bounded lease recovery.
+Only authorized memory.context workflows qualify. No recurring
+schedules, external actions or autonomous provider generation.
+
+Memory workflow results contain bounded processing metrics only.
+
+### Database and security
+
+Active Owner SQLite schema: 16.
+Migration adds scheduled_execution_grants and its due index.
+All 27 existing tables and records were preserved; total tables: 28.
+Actual private migration rehearsal and active migration both passed.
+Integrity and foreign key checks passed.
+No grants were automatically created during migration.
+
+Runtime non-root, zero effective capabilities, seccomp and NoNewPrivs
+checks passed. Gemini credentials remain confined to the inference
+gateway among the verified containers.
+
+Candidate assessment provider terms gate remains disabled.
+Existing consent and AI privacy restrictions remain unchanged.
+
+### Validation
+
+- 1989 backend tests passed.
+- 14 frontend unit tests passed.
+- Frontend lint, route generation and TypeScript passed.
+- Compose validation and both private image builds passed.
+- Distributed Tasks IPC, Scheduler selection, Assistant MCP and
+  Context MCP execution passed using an isolated synthetic database.
+- Logout execution, revoked and unapproved execution denial,
+  manual bypass prevention and duplicate prevention passed.
+- HTTP anonymous and foreign-origin protections passed.
+- Owner browser acceptance: seven of seven checks passed.
+- Owner records, Tasks, actual scheduled execution after logout,
+  revocation, Guest isolation and visual consistency accepted.
+- User reported no browser feedback or defects.
+
+Gateway one-day report recorded zero reservations and reported tokens.
+Provider billing remains unverified; legacy backend usage is excluded.
+
+### Resource measurements
+
+Startup snapshot across nine containers: 249.15 MiB RAM.
+Sampled aggregate CPU: 1.00 percent.
+Image build: 17.6 seconds. Runtime startup: 10.0 seconds.
+
+Docker images: 1.61 GB.
+Docker volumes: 100.5 MB.
+Build cache: 1.94 GB, with 1.543 GB reported reclaimable.
+
+These are observed snapshots, not peak load or host RAM measurements.
+Preserve rollback images and private volumes.
+
+### Recovery
+
+Reports in Downloads:
+
+- Aegis_B3_Migration_Rehearsal_20261213T051616Z.md
+- Aegis_B3_Activation_20261213T051930Z.md
+- Aegis_B3_Distributed_Acceptance_20261213T052100Z.md
+
+Fresh pre-migration backups in ~/.aegis/backups:
+
+- aegis-owner-activation-20261213T051930Z.sqlite3
+- aegis-gateway-activation-20261213T051930Z.sqlite3
+- b3-activation-20261213T051930Z.json
+
+Previous six-service rollback resources:
+
+- b3-rollback-20261213T051616Z.json
+- compose.pre-b3-20261213T051616Z.yaml
+- Six image tags with suffix 20261213t051616z.
+
+Never start schema 15 code against schema 16.
+Never overwrite newer private records with an older backup without
+a separately reviewed recovery plan.
+Preserve gateway replay and accounting state.
+
+### Operations and outstanding limitations
+
+Use DOCKER_CONTEXT=orbstack ./deploy/connected.sh for local operations.
+Existing RPC credentials must not be reprovisioned.
+
+Fresh installation requires reviewed RPC setup plus Memory, Assistant,
+Tasks and Scheduler IPC provisioning. Comprehensive fresh-install
+acceptance of all nine services remains outstanding.
+
+Memory transport absolute deadline hardening remains outstanding.
+Immutable original schedule metadata and post-execution schedule
+idempotency need further hardening.
+Grant status summaries are not substitutes for execution authorization.
+Workflow status currently requires manual refresh in the browser.
+General autonomous reasoning, recurring workflows and external action
+execution are not implemented by this checkpoint.
+
+### Next development priorities
+
+B3 local implementation and acceptance are complete.
+GitHub consolidation must finish through the permanent backend branch.
+
+Progressive architecture target remains sixteen services.
+Next planned extraction: Career and Research, bringing the total to eleven.
+
+Secure persistent cloud Owner access remains a mandatory v0.5.0 release
+blocker. Evaluate it before expanding the remaining release scope.
+No new infrastructure or paid service without explicit approval.
+
+RAG, semantic memory, embeddings and major UI redesign remain deferred.
+Maintain six synchronized development branches and independent deployment.
+Do not force push, bypass CI or delete permanent branches.
+Production promotion requires separate explicit approval.
+
+
 ## 2026-12-12 · Six-service Memory and inference gateway checkpoint
 
 This checkpoint supersedes historical service counts, inference routing,

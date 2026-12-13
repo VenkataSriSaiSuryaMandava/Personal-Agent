@@ -61,7 +61,7 @@ def test_public_authorized_database_access(
         with connect(path) as c:
             assert c.execute(
                 "PRAGMA user_version"
-            ).fetchone()[0] == 15
+            ).fetchone()[0] == 16
 
         with pytest.raises(PermissionError):
             with connect(DATABASE_PATH):
