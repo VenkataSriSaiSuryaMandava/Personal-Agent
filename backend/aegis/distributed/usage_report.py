@@ -80,16 +80,29 @@ def summarize(path=LEDGER_PATH, *, days=7, now=None):
             has_routes = db.execute(
                 "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dispatch_routes'"
             ).fetchone()
-            route_columns = "r.provider, r.upstream" if has_routes else "NULL AS provider, NULL AS upstream"
-            route_join = "LEFT JOIN dispatch_routes AS r ON r.nonce = d.nonce" if has_routes else ""
-            rows = db.execute(f"""
-                SELECT {route_columns}, model, status,
-                       input_tokens, output_tokens,
-                       total_tokens
-                FROM dispatch_usage AS d {route_join}
-                WHERE created_at > ?
-                  AND created_at <= ?
-            """, (start, now))
+            if has_routes:
+                rows = db.execute("""
+                    SELECT r.provider, r.upstream,
+                           d.model, d.status,
+                           d.input_tokens, d.output_tokens,
+                           d.total_tokens
+                    FROM dispatch_usage AS d
+                    LEFT JOIN dispatch_routes AS r
+                        ON r.nonce = d.nonce
+                    WHERE d.created_at > ?
+                      AND d.created_at <= ?
+                """, (start, now))
+            else:
+                rows = db.execute("""
+                    SELECT NULL AS provider,
+                           NULL AS upstream,
+                           model, status,
+                           input_tokens, output_tokens,
+                           total_tokens
+                    FROM dispatch_usage
+                    WHERE created_at > ?
+                      AND created_at <= ?
+                """, (start, now))
 
             for row in rows:
                 status = row["status"]
