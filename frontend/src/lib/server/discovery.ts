@@ -15,7 +15,7 @@ import {
 } from "./auth";
 
 type Endpoint =
-  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage" | "resume-discovery";
+  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage" | "resume-discovery" | "discovery/plan" | "discovery/execute";
 
 const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -32,6 +32,8 @@ const METHODS: Record<Endpoint, string[]> = {
   match: ["GET"],
   recommendations: ["GET", "POST"],
   "resume-discovery": ["POST"],
+  "discovery/plan": ["GET"],
+  "discovery/execute": ["POST"],
   import: ["POST"],
   "import/manage": ["POST"],
 };
@@ -46,6 +48,10 @@ function endpointPath(endpoint: Endpoint) {
       return "/api/v1/career/jobs";
     case "job":
       return "/api/v1/career/job";
+    case "discovery/plan":
+      return "/api/v1/career/discovery/plan";
+    case "discovery/execute":
+      return "/api/v1/career/discovery/execute";
     case "resume-discovery":
       return "/api/v1/career/resume-discovery";
     case "recommendations":
@@ -337,7 +343,8 @@ export async function discoveryGateway(
       body = await boundedText(
         request.body,
         endpoint === "import" ||
-          endpoint === "import/manage"
+          endpoint === "import/manage" ||
+          endpoint === "discovery/execute"
           ? MAX_IMPORT_REQUEST
           : MAX_REQUEST,
         AbortSignal.timeout(5000),
@@ -361,7 +368,8 @@ export async function discoveryGateway(
     destination.search = query.toString();
 
     const signal = AbortSignal.timeout(
-      endpoint === "import" ? 70000 :
+      endpoint === "discovery/execute" ? 150000 :
+      endpoint === "import" ? 90000 :
       endpoint === "resume-discovery" ? 60000 :
       endpoint === "source" ||
         endpoint === "import/manage" ||

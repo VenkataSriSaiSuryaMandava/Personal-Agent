@@ -218,3 +218,32 @@ def test_recheck_at_transport(reviewed, monkeypatch, change):
         service.run_conversation(request(), reauthorize=authorize)
     quota.acquire.assert_called_once()
     provider._opener.open.assert_not_called()
+
+
+def test_explicit_fallback_skips_shared_accounts_and_stops_on_uncertainty(reviewed, monkeypatch):
+    from aegis.distributed import dynamic_inference
+    from aegis.models import openai_compatible as adapters
+    from aegis.models.gemini import StructuredResponse
+    from aegis.policy import DataClass
+
+    permitted = frozenset({DataClass.PUBLIC})
+    routes = (
+        adapters.ReviewedRoute("groq", "fixture", "groq", "shared", permitted),
+        adapters.ReviewedRoute("omniroute", "fixture", "groq", "shared", permitted),
+        adapters.ReviewedRoute("openrouter", "fixture:free", "other", "other", permitted),
+    )
+    monkeypatch.setattr(adapters, "APPROVED_ROUTES", routes)
+    monkeypatch.setenv("AEGIS_DISTRIBUTED_INFERENCE", "1")
+    monkeypatch.setenv("GEMINI_MODEL", "unavailable-gemini-model")
+    remote = Mock(side_effect=[RateLimitExceeded(), StructuredResponse("Synthetic result", {})])
+    monkeypatch.setattr(dynamic_inference, "remote_reviewed", remote)
+    selection = request(routes=[{"provider": route.provider, "model": route.model} for route in routes])
+    result = service.run_conversation(selection, reauthorize=lambda: None)
+    assert result.provider == "openrouter"
+    assert [call.kwargs["provider"] for call in remote.call_args_list] == ["groq", "openrouter"]
+
+    remote.reset_mock(side_effect=True)
+    remote.side_effect = ProviderUnavailable()
+    with pytest.raises(ProviderUnavailable):
+        service.run_conversation(selection, reauthorize=lambda: None)
+    remote.assert_called_once()

@@ -8,6 +8,13 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Browser acceptance
+
+- Navigate running local Aegis and exercise affected navigation, buttons, forms, filters and workflows using synthetic data. Inspect console errors and failed requests without recording sensitive payloads or headers.
+- Verify dark and light modes, desktop and narrow layouts, including overflow, independent scrolling and alignment. Prefer structured snapshots when they suffice. Capture and evaluate sanitized screenshots for visual checks.
+- Fix confirmed defects and repeat targeted checks. Add reusable end-to-end coverage where appropriate. Document blocked acceptance and distinguish browser results from unit and HTTP checks.
+- Save sanitized evidence under `~/Downloads/Aegis_Test_Evidence/`. Keep API keys, passwords, reveal screens, session tokens, private resumes and private records out of screenshots, snapshots, logs and model context. Use a separate synthetic deployment for Owner and Guest credential workflows.
+
 ## Aegis development reports
 
 At the end of every implementation batch, provide one consolidated, shareable report with these sections:

@@ -10,14 +10,21 @@ from fastapi import (
 
 from fastapi.responses import JSONResponse
 
-from pydantic import ValidationError
+from pydantic import Field, SecretStr, ValidationError
 
 from starlette.concurrency import run_in_threadpool
 
+from aegis.api import auth as auth_api
 from aegis.api.auth import (
     SECURITY_HEADERS,
+    read_session_token,
     require_owner,
 )
+from aegis.distributed.provider_vault import VaultRequest, remote_manage
+from aegis.security import gateway, login_limit
+from aegis.security.passwords import MAX_PASSWORD_LENGTH, verify_password
+from aegis.security.authentication import AuthenticationDenied, AuthenticationUnavailable
+from aegis.storage.database import connect
 
 from aegis.schemas.settings import (
     SettingsPatchRequest,
@@ -248,6 +255,67 @@ async def reset_settings(request: Request):
 def get_providers():
 
     return execute(current_service().providers)
+
+
+class CredentialOperation(VaultRequest):
+    password: SecretStr | None = Field(default=None, exclude=True)
+
+
+@router.post("/provider-credentials")
+async def provider_credentials(request: Request, user_id: int = Depends(authorize_settings)):
+    if public_runtime() or user_id != 1:
+        fail(403, "Owner credential management required")
+    if request.query_params:
+        fail(422, "Invalid request")
+    payload = await read_payload(request, CredentialOperation)
+    token = read_session_token(request)
+    authentication_service = auth_api.service
+    verified_hash = None
+
+    def recheck():
+        if authentication_service.authenticate(token) != 1:
+            raise gateway.GatewayDenied("Owner session required")
+        if verified_hash is not None:
+            with connect(authentication_service.path) as db:
+                row = db.execute("SELECT password_hash FROM users WHERE id = 1 AND is_active = 1").fetchone()
+            if row is None or row["password_hash"] != verified_hash:
+                raise gateway.GatewayDenied("Owner credentials changed")
+
+    def perform():
+        nonlocal verified_hash
+        try:
+            recheck()
+            fields = payload.model_fields_set - {"password"}
+            operation = VaultRequest.model_validate({field: getattr(payload, field) for field in fields})
+            operation.validate_operation()
+            if operation.action == "list":
+                if payload.password is not None:
+                    fail(422, "Invalid request")
+            else:
+                authentication_service.limiter.acquire()
+                password = payload.password.get_secret_value() if payload.password else ""
+                with connect(authentication_service.path) as db:
+                    owner = db.execute(
+                        "SELECT password_hash FROM users WHERE id = 1 AND is_active = 1"
+                    ).fetchone()
+                if owner is None or not 0 < len(password) <= MAX_PASSWORD_LENGTH or not verify_password(
+                    password, owner["password_hash"],
+                ):
+                    fail(403, "Fresh Owner authentication failed")
+                verified_hash = owner["password_hash"]
+            result = remote_manage(operation, recheck)
+            recheck()
+            return JSONResponse(result, headers=SECURITY_HEADERS)
+        except login_limit.LoginLimitExceeded:
+            fail(429, "Owner authentication limit reached")
+        except (gateway.GatewayDenied, AuthenticationDenied):
+            fail(403, "Credential operation denied")
+        except (ValueError, ValidationError):
+            fail(422, "Invalid credential operation")
+        except (gateway.ProviderUnavailable, AuthenticationUnavailable, login_limit.LoginStorageUnavailable, sqlite3.Error, OSError):
+            fail(503, "Credential management unavailable")
+
+    return await run_in_threadpool(perform)
 
 
 @router.get("/audit")

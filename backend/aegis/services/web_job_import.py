@@ -38,7 +38,7 @@ def google_public_posting(value):
 
 def retrieve_web_job(
     user_id, target, path, cached, check_permission,
-    *, capture_public=None,
+    *, capture_public=None, expected_identity=None,
 ):
     from aegis.services.public_job_page import (
         PageRejected,
@@ -48,6 +48,7 @@ def retrieve_web_job(
     from aegis.services.job_import import (
         matching_import_rows,
         recognize_job_url,
+        recognized_identity,
         store_import_reference,
         validate_manual_reference,
     )
@@ -74,6 +75,8 @@ def retrieve_web_job(
         item = retrieve_bounded(
             google[1] if google else target.original_url,
             check_permission=check_permission,
+            **({"allow_evidence": True}
+               if capture_public is not None else {}),
         )
     except PageRejected:
         return fallback("security_rejected")
@@ -82,10 +85,51 @@ def retrieve_web_job(
 
     check_permission()
 
+    if "public_evidence" in item:
+        if capture_public is None:
+            return fallback("extraction_incomplete")
+
+        evidence = item["public_evidence"]
+        final = evidence["final_url"]
+
+        if google:
+            resolved = google_public_posting(final)
+
+            if (
+                not resolved
+                or resolved[0] != google[0]
+                or "/u/" in urlsplit(final).path
+            ):
+                return fallback("extraction_incomplete")
+
+        if expected_identity is not None and (
+            recognized_identity(target.original_url)
+                != expected_identity
+            or recognized_identity(final)
+                != expected_identity
+        ):
+            return fallback("extraction_incomplete")
+
+        capture_public(item)
+
+        return fallback("ai_extraction_required")
+
     if google:
         final = item.get("final_url", "")
         resolved = google_public_posting(final)
         if not resolved or resolved[0] != google[0] or "/u/" in urlsplit(final).path:
+            return fallback("extraction_incomplete")
+
+    if expected_identity is not None:
+        # A redirect must not turn the requested job into
+        # an unrelated listing or a different employer.
+        if (
+            not target.supported
+            or recognized_identity(target.original_url)
+                != expected_identity
+            or recognized_identity(item.get("final_url"))
+                != expected_identity
+        ):
             return fallback("extraction_incomplete")
 
     if capture_public is not None:

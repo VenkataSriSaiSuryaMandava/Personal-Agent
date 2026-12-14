@@ -47,6 +47,8 @@ services:
       AEGIS_MEMORY_SERVICE: "1"
       AEGIS_ASSISTANT_SERVICE: "1"
       AEGIS_TASKS_SERVICE: "1"
+      AEGIS_CAREER_SERVICE: "1"
+      AEGIS_RESEARCH_SERVICE: "1"
       AEGIS_SCHEDULER_SERVICE: "1"
       AEGIS_BACKGROUND_SCHEDULER: "1"
       AEGIS_DISTRIBUTED_INFERENCE: "1"
@@ -63,6 +65,8 @@ services:
       - {type: volume, source: memory-ipc, target: /memory-ipc, read_only: true, volume: {nocopy: true}}
       - {type: volume, source: assistant-ipc, target: /assistant-ipc, read_only: true, volume: {nocopy: true}}
       - {type: volume, source: tasks-ipc, target: /tasks-ipc, read_only: true, volume: {nocopy: true}}
+      - {type: volume, source: career-ipc, target: /career-ipc, read_only: true, volume: {nocopy: true}}
+      - {type: volume, source: research-ipc, target: /research-ipc, read_only: true, volume: {nocopy: true}}
       - {type: volume, source: scheduler-ipc, target: /scheduler-ipc, read_only: true, volume: {nocopy: true}}
     depends_on:
       context:
@@ -72,6 +76,10 @@ services:
       assistant:
         condition: service_healthy
       tasks:
+        condition: service_healthy
+      career:
+        condition: service_healthy
+      research:
         condition: service_healthy
       scheduler:
         condition: service_healthy
@@ -135,6 +143,34 @@ services:
       start_period: 10s
       retries: 3
 
+  research:
+    <<: *worker
+    command: [python, -m, aegis.distributed.research_server]
+    network_mode: none
+    volumes:
+      - {type: volume, source: research-ipc, target: /research-ipc, volume: {nocopy: true}}
+    healthcheck:
+      test: [CMD, python, -m, aegis.distributed.research_host]
+      interval: 30s
+      start_interval: 2s
+      timeout: 7s
+      start_period: 10s
+      retries: 3
+
+  career:
+    <<: *worker
+    command: [python, -m, aegis.distributed.career_server]
+    network_mode: none
+    volumes:
+      - {type: volume, source: career-ipc, target: /career-ipc, volume: {nocopy: true}}
+    healthcheck:
+      test: [CMD, python, -m, aegis.distributed.career_host]
+      interval: 30s
+      start_interval: 2s
+      timeout: 7s
+      start_period: 10s
+      retries: 3
+
   scheduler:
     <<: *worker
     command: [python, -m, aegis.distributed.scheduler_server]
@@ -177,6 +213,34 @@ services:
       - ./deploy/provision_tasks.py:/provision_tasks.py:ro
       - {type: volume, source: tasks-ipc, target: /tasks-ipc, volume: {nocopy: true}}
 
+  provision-research:
+    <<: *worker
+    profiles: [setup]
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    cap_add: [CHOWN]
+    healthcheck:
+      disable: true
+    entrypoint: [python, -I, /provision_research.py]
+    volumes:
+      - ./deploy/provision_research.py:/provision_research.py:ro
+      - {type: volume, source: research-ipc, target: /research-ipc, volume: {nocopy: true}}
+
+  provision-career:
+    <<: *worker
+    profiles: [setup]
+    restart: "no"
+    network_mode: none
+    user: "0:0"
+    cap_add: [CHOWN]
+    healthcheck:
+      disable: true
+    entrypoint: [python, -I, /provision_career.py]
+    volumes:
+      - ./deploy/provision_career.py:/provision_career.py:ro
+      - {type: volume, source: career-ipc, target: /career-ipc, volume: {nocopy: true}}
+
   provision-assistant:
     <<: *worker
     profiles: [setup]
@@ -212,8 +276,9 @@ services:
       AEGIS_RUNTIME_MODE: private
       AEGIS_PUBLIC_DEMO: "0"
       AEGIS_DEMO_MODE: "0"
-      AEGIS_CLOUD_ENABLED: "1"
-      AEGIS_AI_ENABLED: "1"
+      AEGIS_CLOUD_ENABLED: "0"
+      AEGIS_AI_ENABLED: "0"
+      AEGIS_GROUNDED_SEARCH: "0"
       GEMINI_API_KEY: ${GEMINI_API_KEY:?Use the reviewed local runtime env file}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
     volumes:
@@ -275,6 +340,8 @@ volumes:
   memory-ipc:
   assistant-ipc:
   tasks-ipc:
+  career-ipc:
+  research-ipc:
   scheduler-ipc:
   dispatch:
   rpc-server:

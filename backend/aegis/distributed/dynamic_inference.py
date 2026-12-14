@@ -36,10 +36,11 @@ MAX_ENVELOPE = 620000
 MAX_RESPONSE = 160000
 
 
-def validate_response(result, model):
-    if type(result) is not dict or set(result) != {
-        "model", "message", "usage",
-    }:
+def validate_response(result, model, provider=None):
+    fields = {"model", "message", "usage"}
+    if provider is not None:
+        fields.add("provider")
+    if type(result) is not dict or set(result) != fields or result.get("provider") != provider:
         raise ValueError("Invalid inference response")
 
     if result["model"] != model:
@@ -77,6 +78,7 @@ def remote_reviewed(
     *,
     recheck,
     dispatch_recheck=None,
+    provider=None,
 ):
     if dispatch_recheck is None:
         dispatch_recheck = recheck
@@ -110,6 +112,7 @@ def remote_reviewed(
             purpose=purpose,
             classification=classification,
             model=model,
+            provider=provider,
             payload={"prompt": prompt},
         )
 
@@ -142,6 +145,7 @@ def remote_reviewed(
                 object_pairs_hook=unique_fields,
             ),
             model,
+            provider,
         )
 
     except urllib.error.HTTPError as exc:

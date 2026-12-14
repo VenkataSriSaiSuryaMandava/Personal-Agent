@@ -54,7 +54,7 @@ def test_bounded_worker_slots(monkeypatch):
 
 
 def test_denied_content_not_sent_to_worker(monkeypatch):
-    monkeypatch.setattr(conversation,'check_enabled',lambda:None)
+    monkeypatch.setattr(conversation,'check_enabled',lambda **_:None)
     worker=Mock();monkeypatch.setattr(conversation,'assemble_context',worker)
     from aegis.security.gateway import GatewayDenied
     with pytest.raises(GatewayDenied): conversation.run_conversation(payload('Contact example@example.invalid'))

@@ -62,6 +62,102 @@ class GeminiProvider:
     def complete_structured(self, prompt: str, schema: dict, instructions: str) -> StructuredResponse:
         return self._generate(prompt, schema=schema, instructions=instructions)
 
+    def complete_grounded_search(self, query):
+        """One explicitly authorized grounded search request."""
+        import os
+
+        from aegis.services.grounded_job_search import (
+            INSTRUCTIONS,
+            normalize_grounding,
+            validate_query,
+        )
+
+        if (
+            not ai_enabled()
+            or os.getenv("AEGIS_GROUNDED_SEARCH", "0") != "1"
+            or self.before_send is None
+        ):
+            raise RuntimeError("Grounded search disabled")
+
+        validate_query(query)
+
+        payload = {
+            "systemInstruction": {
+                "parts": [{"text": INSTRUCTIONS}],
+            },
+            "contents": [{
+                "role": "user",
+                "parts": [{"text": query}],
+            }],
+            "tools": [{"google_search": {}}],
+            "generationConfig": {
+                "temperature": 0,
+                "maxOutputTokens": 2048,
+            },
+        }
+
+        request = urllib.request.Request(
+            f"{self.BASE_URL}/{self._model}:generateContent",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self._api_key,
+            },
+            method="POST",
+        )
+
+        self.usage = {}
+
+        self.before_send()
+
+        with self._opener.open(
+            request, timeout=30,
+        ) as response:
+            raw = response.read(1_048_577)
+
+        if len(raw) > 1_048_576:
+            raise InvalidStructuredResponse(
+                "Grounded response too large"
+            )
+
+        try:
+            data = json.loads(
+                raw,
+                object_pairs_hook=unique_fields,
+            )
+
+            if type(data) is not dict:
+                raise ValueError("Invalid provider envelope")
+
+            self.usage = self._usage(data)
+
+            result = normalize_grounding(data)
+
+            text = json.dumps(
+                result,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+
+            if len(text) > 20000:
+                raise ValueError("Grounded result too large")
+
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            UnicodeError,
+            RecursionError,
+        ):
+            raise InvalidStructuredResponse(
+                "Invalid grounding evidence"
+            ) from None
+
+        return StructuredResponse(
+            text,
+            self.usage,
+        )
+
     def _generate(self, prompt, *, schema=None, instructions=None):
         if not ai_enabled():
             raise RuntimeError(

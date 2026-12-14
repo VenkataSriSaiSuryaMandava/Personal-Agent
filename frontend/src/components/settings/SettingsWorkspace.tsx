@@ -1,5 +1,6 @@
 "use client";
 
+import ProviderSettings from "./ProviderCredentials";
 import IntegrationPanel from "../workspaces/IntegrationPanel";
 import AgentWorkflows from "../dashboard/AgentWorkflows";
 import "../workspaces/WorkspaceExperience.css";
@@ -310,73 +311,6 @@ function GeneralSettings({
           {busy ? "Working…" : "Save changes"}
         </button>
       </div>
-    </section>
-  );
-}
-
-function ProviderSettings({
-  providers,
-}: {
-  providers: ProvidersResponse | null;
-}) {
-  return (
-    <section className="panel as-panel">
-      <h2>AI providers</h2>
-      <p className="as-description">
-        View the authorized AI model and provider configuration.
-      </p>
-
-      <Notice>
-        Gemini is the only active AI provider. Credentials stay on
-        the backend. Configuration status does not verify
-        live API availability or remaining quota.
-      </Notice>
-
-      {!providers ? (
-        <p className="as-muted">
-          Provider diagnostics unavailable or loading.
-        </p>
-      ) : (
-        <div className="as-provider-grid">
-          {providers.providers.map(provider => (
-            <article className="as-provider" key={provider.provider}>
-              <div className="as-provider-heading">
-                <Brain size={23} />
-                <h3>
-                  {provider.provider === "gemini" ? "Gemini" : "Groq"}
-                </h3>
-              </div>
-
-              <Status
-                tone={
-                  provider.status === "configured"
-                  ? "good"
-                  : "neutral"
-                }
-              >
-                {provider.status.replaceAll("_", " ")}
-              </Status>
-
-              <SettingRow title="Credential configured">
-                {provider.configured ? "Yes" : "No"}
-              </SettingRow>
-              <SettingRow title="Model">
-                {provider.model ?? "Not available"}
-              </SettingRow>
-              <SettingRow title="Live connection verified">
-                {provider.live_verified ? "Yes" : "No"}
-              </SettingRow>
-            </article>
-          ))}
-        </div>
-      )}
-
-      <SettingRow
-        title="Automatic fallback"
-        description="No automatic transmission to another provider."
-      >
-        <Status>Disabled</Status>
-      </SettingRow>
     </section>
   );
 }
@@ -818,13 +752,9 @@ export default function SettingsWorkspace(
 
   return (
     <div className="as-workspace">
-      <div className="page-heading">
-        <div className="eyebrow">CONTROL CENTER</div>
-        <h1>Make it<br/><span className="aegis-editorial-gradient">truly yours.</span></h1>
-        <p>
-          Manage your preferences, providers and local workspace.
-        </p>
-      </div>
+      <header className="as-heading">
+        <h1>Settings</h1>
+      </header>
 
       <div className="as-layout">
         <nav className="panel as-navigation"
@@ -890,9 +820,7 @@ export default function SettingsWorkspace(
           </div>
 
           {section === "ai" && (
-            <ProviderSettings
-              providers={providers}
-            />
+            <ProviderSettings providers={providers} publicMode={publicMode} />
           )}
 
           {section === "integrations" && (

@@ -41,7 +41,7 @@ export type SettingsSnapshot = {
 };
 
 export type ProviderStatus = {
-  provider: "gemini" | "groq";
+  provider: "gemini" | "groq" | "openrouter" | "omniroute" | "freellmapi";
   configured: boolean;
   implemented: boolean;
   model: string | null;

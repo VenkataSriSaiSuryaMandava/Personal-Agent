@@ -43,6 +43,8 @@ from aegis.services.job_refresh import (
     DiscoveryStopped,
     refresh_source,
 )
+from aegis.distributed.career_host import CareerUnavailable
+from aegis.distributed.research_host import ResearchUnavailable
 from aegis.services.career_intelligence import analyze_job
 from aegis.storage import discovery as storage
 from aegis.storage.provider_throttle import PROVIDER_INTERVALS
@@ -106,6 +108,9 @@ def execute(operation, *args, **kwargs):
 
     except ValueError:
         deny(422, "Invalid discovery request")
+
+    except (CareerUnavailable, ResearchUnavailable):
+        deny(503, "Career analysis temporarily unavailable")
 
     except (sqlite3.Error, OSError, RuntimeError):
         deny(503, "Discovery storage unavailable")
@@ -565,6 +570,57 @@ async def import_job(
                     ),
                     capture_public=captured.append if payload.analyze_public else None,
                 )
+                if (
+                    payload.analyze_public
+                    and result.get("reason") == "ai_extraction_required"
+                    and captured
+                    and "public_evidence" in captured[0]
+                ):
+                    from aegis.services.ai_job_extraction_service import (
+                        extract_public_job,
+                    )
+                    from aegis.security.gateway import (
+                        GatewayDenied, ProviderUnavailable,
+                    )
+                    from aegis.security.rate_limit import (
+                        RateLimitExceeded, UsageStorageUnavailable,
+                    )
+
+                    try:
+                        result["ai_extraction"] = extract_public_job(
+                            user_id,
+                            captured[0]["public_evidence"],
+                            request_database(auth.service.path),
+                            approved=True,
+                            check_session=lambda: reauthorize(
+                                request, user_id,
+                            ),
+                        )
+
+                    except (
+                        GatewayDenied,
+                        ProviderUnavailable,
+                        RateLimitExceeded,
+                        UsageStorageUnavailable,
+                    ):
+                        result["ai_extraction"] = {
+                            "status": "ai_unavailable",
+                            "candidate": None,
+                        }
+
+                    except DiscoveryStopped:
+                        deny(403, "Discovery operation denied")
+
+                    except (
+                        ValueError,
+                        sqlite3.Error,
+                        OSError,
+                    ):
+                        result["ai_extraction"] = {
+                            "status": "validation_failed",
+                            "candidate": None,
+                        }
+
                 if payload.analyze_public and result.get("job"):
                     from aegis.services.public_job_intelligence import analyze_public_import
 
@@ -821,3 +877,315 @@ async def resume_discovery(
             RESUME_DISCOVERY_SLOT.release()
 
     return respond(await run_in_threadpool(operation))
+
+
+# Expanded Owner discovery operations.
+
+class DiscoveryExecutionRequest(BaseModel):
+    model_config = ConfigDict(
+        strict=True,
+        extra="forbid",
+    )
+
+    action: Literal[
+        "grounded_search",
+        "source_preview",
+        "source_ingestion",
+        "archive_discovery",
+        "indexed_match",
+    ]
+
+    approved: bool = False
+
+    query: str = Field(
+        default="", max_length=300,
+    )
+
+    urls: list[str] = Field(
+        default_factory=list, max_length=50,
+    )
+
+    include_seed: bool = False
+
+    collection: str | None = Field(
+        default=None, max_length=30,
+    )
+
+    host: str = Field(
+        default="jobs.lever.co",
+        max_length=100,
+    )
+
+    page: int = Field(
+        default=0, ge=0, le=99999,
+    )
+
+    offset: int = Field(
+        default=0, ge=0, le=1000000,
+    )
+
+    import_limit: int = Field(
+        default=5, ge=1, le=5,
+    )
+
+
+DISCOVERY_EXECUTION_SLOT = BoundedSemaphore(1)
+
+
+def require_expanded_discovery_owner(
+    request, user_id,
+):
+    from aegis.services.discovery_capacity import (
+        private_owner,
+    )
+
+    reauthorize(request, user_id)
+
+    if not private_owner(user_id):
+        deny(403, "Private Owner access required")
+
+
+@router.get("/discovery/plan")
+def discovery_plan(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.services.resume_search_plan import (
+        prepare_search_plan,
+    )
+
+    no_query(request)
+
+    def check_session():
+        require_expanded_discovery_owner(
+            request, user_id,
+        )
+
+    check_session()
+
+    result = execute(
+        prepare_search_plan,
+        user_id,
+        check_session=check_session,
+    )
+
+    check_session()
+
+    return respond({
+        **result,
+        "grounded_search_enabled": (
+            os.getenv("AEGIS_GROUNDED_SEARCH", "0") == "1"
+            and os.getenv(
+                "AEGIS_DISTRIBUTED_INFERENCE", "0"
+            ) == "1"
+        ),
+        "max_imports_per_search": 5,
+        "approval_required": True,
+        "billing_verified": False,
+    })
+
+
+@router.post("/discovery/execute")
+async def execute_discovery(
+    request: Request,
+    user_id: int = Depends(authorize),
+):
+    from aegis.services.grounded_discovery_pipeline import (
+        discover_jobs,
+    )
+    from aegis.services.source_discovery_service import (
+        preview_sources,
+    )
+    from aegis.services.discovery_ingestion import (
+        ingest_sources,
+        DiscoveryBusy,
+    )
+    from aegis.services.live_source_discovery import (
+        discover_live_sources,
+    )
+    from aegis.services.resume_discovery import (
+        discover_from_resume,
+    )
+    from aegis.services.web_source_index import (
+        IndexUnavailable,
+        IndexCooldown,
+    )
+    from aegis.services.grounded_job_ingestion import (
+        GroundedIngestionBusy,
+    )
+    from aegis.security.gateway import (
+        GatewayDenied,
+        ProviderUnavailable,
+    )
+    from aegis.security.rate_limit import (
+        RateLimitExceeded,
+        UsageStorageUnavailable,
+    )
+
+    no_query(request)
+
+    payload = await read_payload(
+        request,
+        DiscoveryExecutionRequest,
+        128 * 1024,
+    )
+
+    for url in payload.urls:
+        if not 1 <= len(url) <= 2000:
+            deny(422, "Invalid source reference")
+
+    fields = payload.model_fields_set
+
+    common = {"action", "approved"}
+
+    permitted = {
+        "grounded_search": common | {
+            "query", "import_limit",
+        },
+        "source_preview": common | {
+            "urls", "include_seed",
+        },
+        "source_ingestion": common | {
+            "urls", "include_seed",
+        },
+        "archive_discovery": common | {
+            "collection", "host", "page",
+        },
+        "indexed_match": common | {
+            "offset",
+        },
+    }
+
+    if not fields.issubset(
+        permitted[payload.action]
+    ):
+        deny(422, "Unexpected discovery parameters")
+
+    if (
+        payload.action in {
+            "grounded_search",
+            "source_ingestion",
+            "archive_discovery",
+        }
+        and payload.approved is not True
+    ):
+        deny(403, "Explicit discovery approval required")
+
+    if (
+        payload.action == "grounded_search"
+        and not payload.query
+    ):
+        deny(422, "Search query required")
+
+    def check_session():
+        require_expanded_discovery_owner(
+            request, user_id,
+        )
+
+    def operation():
+        check_session()
+
+        if not DISCOVERY_EXECUTION_SLOT.acquire(
+            blocking=False,
+        ):
+            deny(429, "Discovery operation busy")
+
+        try:
+            path = request_database(
+                auth.service.path
+            )
+
+            if payload.action == "grounded_search":
+                result = discover_jobs(
+                    user_id,
+                    payload.query,
+                    path,
+                    approved=True,
+                    check_session=check_session,
+                    import_limit=payload.import_limit,
+                )
+
+            elif payload.action == "source_preview":
+                result = preview_sources(
+                    user_id,
+                    payload.urls,
+                    check_session,
+                    path,
+                    include_seed=payload.include_seed,
+                )
+
+            elif payload.action == "source_ingestion":
+                result = ingest_sources(
+                    user_id,
+                    payload.urls,
+                    check_session,
+                    path,
+                    include_seed=payload.include_seed,
+                )
+
+            elif payload.action == "archive_discovery":
+                result = discover_live_sources(
+                    user_id,
+                    payload.collection,
+                    payload.host,
+                    payload.page,
+                    check_session,
+                    path,
+                )
+
+            else:
+                result = discover_from_resume(
+                    user_id,
+                    check_session,
+                    path=path,
+                    refresh=False,
+                    offset=payload.offset,
+                )
+
+            check_session()
+
+            return result
+
+        except (
+            PermissionError,
+            GatewayDenied,
+            DiscoveryStopped,
+        ):
+            deny(403, "Discovery operation unavailable")
+
+        except (
+            RateLimitExceeded,
+            SourceFetchBusy,
+            IndexCooldown,
+            DiscoveryBusy,
+            GroundedIngestionBusy,
+        ):
+            deny(429, "Discovery limit reached")
+
+        except storage.SourceConflict:
+            deny(409, "Discovery source changed or limit reached")
+
+        except storage.SourceNotFound:
+            deny(404, "Discovery source unavailable")
+
+        except CareerUnavailable:
+            deny(503, "Career matching temporarily unavailable")
+
+        except (
+            ProviderUnavailable,
+            UsageStorageUnavailable,
+            IndexUnavailable,
+            sqlite3.Error,
+            OSError,
+        ):
+            deny(503, "Discovery provider unavailable")
+
+        except ValueError:
+            deny(422, "Invalid discovery request")
+
+        finally:
+            DISCOVERY_EXECUTION_SLOT.release()
+
+    return respond(
+        await run_in_threadpool(operation)
+    )

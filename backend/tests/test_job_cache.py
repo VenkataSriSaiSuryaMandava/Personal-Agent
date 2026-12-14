@@ -143,15 +143,22 @@ def test_cache_budget_rolls_back(
         1, source["id"], path,
     )
 
+    calls = []
+
+    def restricted_budget(user_id):
+        calls.append(user_id)
+        return 1
+
     monkeypatch.setattr(
-        schemas,
-        "MAX_CACHE_BYTES",
-        1,
+        storage,
+        "cache_limit",
+        restricted_budget,
     )
 
     with pytest.raises(storage.CacheLimitReached):
         snapshot(cache, [listing("replacement")])
 
+    assert calls == [1]
     assert storage.list_jobs(1, path) == before
 
     assert storage.get_source(
@@ -836,3 +843,48 @@ def test_invalid_evidence_filters(cache, filters):
 
     with pytest.raises(ValueError):
         storage.list_jobs(1, path, **filters)
+
+
+@pytest.mark.parametrize(
+    "user_id,public,runtime,demo,public_demo,expected",
+    [
+        (1, False, "private", "0", "0", 512),
+        (2, False, "private", "0", "0", 64),
+        (1, True, "private", "0", "0", 64),
+        (1, False, "public", "0", "0", 64),
+        (1, False, "private", "1", "0", 64),
+        (1, False, "private", "0", "1", 64),
+    ],
+)
+def test_expanded_cache_capacity_isolation(
+    monkeypatch,
+    user_id,
+    public,
+    runtime,
+    demo,
+    public_demo,
+    expected,
+):
+    from aegis.services import discovery_capacity
+
+    monkeypatch.setattr(
+        discovery_capacity,
+        "public_runtime",
+        lambda: public,
+    )
+
+    monkeypatch.setenv(
+        "AEGIS_RUNTIME_MODE", runtime,
+    )
+
+    monkeypatch.setenv(
+        "AEGIS_DEMO_MODE", demo,
+    )
+
+    monkeypatch.setenv(
+        "AEGIS_PUBLIC_DEMO", public_demo,
+    )
+
+    assert discovery_capacity.cache_limit(
+        user_id
+    ) == expected * 1024 * 1024

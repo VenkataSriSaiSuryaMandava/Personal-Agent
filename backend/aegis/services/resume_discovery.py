@@ -1,14 +1,16 @@
 """Bounded discovery using only local resume evidence and configured boards."""
 
 import re
+from hashlib import sha256
 
-from aegis.schemas.career import CareerProfile
+from aegis.schemas.career import MAX_TARGET_ROLES, CareerProfile
 from aegis.schemas.discovery import JobListing, JobSourceInput
 from aegis.services.job_source_catalog import CATALOG
 from aegis.services.job_fetcher import SourceFetchBusy
 from aegis.services.job_matching import (
-    contains_normalized_phrase, match_job, normalize,
+    contains_normalized_phrase, normalize,
 )
+from aegis.distributed.career_host import match_career
 from aegis.services.job_qualifications import SKILLS
 from aegis.services.job_provider_registry import PROVIDERS
 from aegis.services.job_refresh import require_discovery_enabled, refresh_source
@@ -69,7 +71,7 @@ def resume_search(profile, text):
         skill for skill in SKILLS
         if contains_normalized_phrase(normalized, normalize(skill))
     ]
-    return roles, skills, next(iter(years)) if len(years) == 1 else None
+    return roles[:MAX_TARGET_ROLES], skills, next(iter(years)) if len(years) == 1 else None
 
 
 def load_evidence(user_id, path):
@@ -86,7 +88,13 @@ def load_evidence(user_id, path):
 def evidence_version(snapshot, resume):
     return (
         snapshot["revision"],
-        (resume["id"], resume["revision"]) if resume else None,
+        (
+            resume["id"],
+            resume["revision"],
+            sha256(
+                resume["extracted_text"].encode("utf-8")
+            ).hexdigest(),
+        ) if resume else None,
     )
 
 
@@ -107,7 +115,45 @@ def eligible(profile, description, work_mode, employment_type):
     )
 
 
-def discover_from_resume(user_id, check_session, *, path):
+def ranking_key(job):
+    evidence = job["resume_match"]
+    score = evidence["score"]
+
+    return (
+        -(score if score is not None else -1),
+        -evidence["evidence_coverage"],
+        job.get("title", "").casefold(),
+        job["id"],
+    )
+
+
+def eligible_refresh_sources(configured):
+    """Refresh only enabled recurring discovery sources."""
+    return [
+        row for row in configured
+        if row["enabled"]
+        and not row.get("import_only", False)
+        and row["provider"] in PROVIDERS
+        and PROVIDERS[row["provider"]].enabled
+    ]
+
+
+def discover_from_resume(
+    user_id,
+    check_session,
+    *,
+    path,
+    refresh=True,
+    offset=0,
+):
+    if type(refresh) is not bool:
+        raise ValueError("Invalid refresh option")
+
+    if (
+        type(offset) is not int
+        or not 0 <= offset <= 1000000
+    ):
+        raise ValueError("Invalid discovery offset")
     check_session()
     require_discovery_enabled(path)
     snapshot, resume = load_evidence(user_id, path)
@@ -124,7 +170,7 @@ def discover_from_resume(user_id, check_session, *, path):
     added = 0
     # Only initialize an empty configuration in response to the Owner's
     # explicit discovery request. Respect all existing source preferences.
-    if not configured:
+    if not configured and refresh:
         entries = [CATALOG[name] for name in ("Stripe", "Palantir", "Ashby")]
         candidates = [JobSourceInput(
             provider=entry.provider, board=entry.board,
@@ -135,14 +181,13 @@ def discover_from_resume(user_id, check_session, *, path):
         require_discovery_enabled(path)
         added = discovery.initialize_catalog_sources(user_id, candidates, path)
         configured = discovery.list_sources(user_id, path)
-    sources = [row for row in configured
-               if row["enabled"] and PROVIDERS[row["provider"]].enabled]
+    sources = eligible_refresh_sources(configured)
     sources.sort(key=lambda row: (
         row["last_attempt_at"] or 0,
         row["id"],
     ))
     outcomes = {}
-    for source in sources[:MAX_BOARDS]:
+    for source in (sources[:MAX_BOARDS] if refresh else []):
         check_session()
         require_discovery_enabled(path)
         try:
@@ -170,7 +215,10 @@ def discover_from_resume(user_id, check_session, *, path):
 
     page = discovery.list_jobs(
         user_id, path,
-        freshness="fresh", us_only=True, limit=MAX_CANDIDATES,
+        freshness="fresh" if refresh else "all",
+        us_only=True,
+        limit=MAX_CANDIDATES,
+        offset=offset,
         resume_candidate=candidate,
     )
     matching_profile = profile.model_copy(update={"target_roles": roles})
@@ -181,9 +229,18 @@ def discover_from_resume(user_id, check_session, *, path):
             for name in JobListing.model_fields
             if name in job
         })
-        result = match_job(
-            matching_profile, listing, resume_text=text, resume_only=True,
+        check_session()
+        require_discovery_enabled(path)
+
+        result = match_career(
+            matching_profile,
+            listing,
+            resume_text=text,
+            resume_only=True,
         )
+
+        check_session()
+        require_discovery_enabled(path)
         ranked.append({
             **{key: value for key, value in job.items() if key != "description"},
             "resume_match": {
@@ -193,15 +250,7 @@ def discover_from_resume(user_id, check_session, *, path):
             },
         })
 
-    def ranking_key(job):
-        evidence = job["resume_match"]
-        score = evidence["score"]
-        return (
-            score if score is not None else -1,
-            evidence["evidence_coverage"],
-        )
-
-    ranked.sort(key=ranking_key, reverse=True)
+    ranked.sort(key=ranking_key)
     check_session()
     require_discovery_enabled(path)
     if evidence_version(snapshot, resume) != evidence_version(
@@ -218,6 +267,10 @@ def discover_from_resume(user_id, check_session, *, path):
         "stated_years": years,
         "jobs": ranked[:MAX_RESULTS],
         "evaluated": len(ranked),
+        "index_offset": offset,
+        "next_offset": page["next_offset"],
+        "ranking_scope": "evaluated_candidate_page",
+        "external_refresh_requested": refresh,
         "candidate_limit_reached": page["next_offset"] is not None,
         "configured_boards": len(sources),
         "automatically_added_boards": added,

@@ -145,7 +145,7 @@ function revision(source: JobSource) {
 }
 
 type Endpoint =
-  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage" | "resume-discovery";
+  "sources" | "source" | "jobs" | "job" | "match" | "recommendations" | "import" | "import/manage" | "resume-discovery" | "discovery/plan" | "discovery/execute";
 
 function endpointPath(endpoint: Endpoint) {
   switch (endpoint) {
@@ -157,6 +157,10 @@ function endpointPath(endpoint: Endpoint) {
       return "/api/agent/career/jobs";
     case "job":
       return "/api/agent/career/job";
+    case "discovery/plan":
+      return "/api/agent/career/discovery/plan";
+    case "discovery/execute":
+      return "/api/agent/career/discovery/execute";
     case "resume-discovery":
       return "/api/agent/career/resume-discovery";
     case "recommendations":
@@ -203,7 +207,8 @@ async function request<T>(
     cache: "no-store",
     redirect: "error",
     signal: AbortSignal.timeout(
-      endpoint === "import" ? 75000 :
+      endpoint === "discovery/execute" ? 155000 :
+      endpoint === "import" ? 95000 :
       endpoint === "resume-discovery" ? 65000 :
       endpoint === "source" ||
         endpoint === "import/manage" ||
@@ -556,6 +561,19 @@ export type JobImportResult = {
   refresh_result?: RefreshResult["result"] | null;
   created?: boolean;
   analysis?: PublicAnalysisAttempt;
+  ai_extraction?: {
+    status: string;
+    candidate: {
+      title: string;
+      company: string;
+      location: string;
+      description: string;
+      employment_type: string;
+      final_url: string;
+      posting_verified: false;
+    } | null;
+    usage?: Record<string, number>;
+  };
   job: JobDetail | null;
 };
 
@@ -693,6 +711,10 @@ type ResumeDiscoveryResult =
       skills: string[];
       stated_years: number | null;
       evaluated: number;
+      index_offset?: number;
+      next_offset?: number | null;
+      ranking_scope?: string;
+      external_refresh_requested?: boolean;
       candidate_limit_reached: boolean;
       configured_boards: number;
       automatically_added_boards?: number;
@@ -701,4 +723,73 @@ type ResumeDiscoveryResult =
 
 export function discoverFromResume() {
   return request<ResumeDiscoveryResult>("resume-discovery", "POST", {});
+}
+
+
+export type SearchPlan = {
+  status: "ready" | "resume_required" | "roles_required" | "evidence_changed";
+  queries: {
+    role: string;
+    channel: string;
+    query: string;
+  }[];
+  grounded_search_enabled: boolean;
+  approval_required: boolean;
+  billing_verified: boolean;
+  max_imports_per_search: number;
+};
+
+export type GroundedDiscoveryResult = {
+  status: string;
+  candidate_count: number;
+  attempted_count: number;
+  remaining_count: number;
+  unique_job_count: number;
+  imported_count: number;
+  cached_count: number;
+  outcomes: Record<string, number>;
+  reported_search_queries: number;
+  provider_requests: number;
+  model: string;
+  usage: Record<string, number>;
+};
+
+export function getSearchPlan() {
+  return request<SearchPlan>("discovery/plan");
+}
+
+export function executeGroundedSearch(query: string) {
+  return request<GroundedDiscoveryResult>(
+    "discovery/execute", "POST", {
+      action: "grounded_search",
+      approved: true,
+      query,
+      import_limit: 5,
+    },
+  );
+}
+
+export function matchIndexedJobs(offset = 0) {
+  return request<ResumeDiscoveryResult>(
+    "discovery/execute", "POST", {
+      action: "indexed_match",
+      offset,
+    },
+  );
+}
+
+export function ingestDiscoveredEmployers() {
+  return request<{
+    status: string;
+    new_sources: number;
+    existing_sources: number;
+    disabled_sources: number;
+    sources_attempted: number;
+    retrieved_listing_count: number;
+    refresh_outcomes: Record<string, number>;
+  }>("discovery/execute", "POST", {
+    action: "source_ingestion",
+    approved: true,
+    include_seed: true,
+  });
 }

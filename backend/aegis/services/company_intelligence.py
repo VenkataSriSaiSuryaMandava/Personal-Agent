@@ -7,7 +7,6 @@ Warning indicators are not fraud determinations.
 import re
 import time
 
-from aegis.schemas.discovery import CACHE_TTL
 from aegis.services.job_adapters import safe_link
 from aegis.storage.database import DATABASE_PATH, connect
 from aegis.storage.discovery import SourceNotFound
@@ -228,59 +227,13 @@ def get_company_intelligence(
             source["last_success_at"],
         )).fetchall()
 
-    distribution = {
-        "remote": 0,
-        "hybrid": 0,
-        "onsite": 0,
-        "unknown": 0,
-    }
 
-    for row in modes:
-        distribution[row["work_mode"]] = row["count"]
+    from aegis.distributed.research_host import company_summary
 
-    refreshed_at = source["last_success_at"]
-
-    stale = (
-        refreshed_at is None
-        or not 0 <= now - refreshed_at < CACHE_TTL
+    return company_summary(
+        source,
+        count,
+        modes,
+        departments,
+        now,
     )
-
-    return {
-        "source_id": source["id"],
-        "company": source["company"],
-        "provider": source["provider"],
-        "board": source["board"],
-        "identity_verified": False,
-        "provenance": "configured_public_job_board",
-        "open_listings": count,
-        "workplace_distribution": distribution,
-        "top_departments": [
-            {
-                "department":
-                    row["department"] or "Not specified",
-                "count": row["count"],
-            }
-            for row in departments
-        ],
-        "other_department_listings": count - sum(
-            row["count"] for row in departments
-        ),
-        "last_success_at": refreshed_at,
-        "last_attempt_at": source["last_attempt_at"],
-        "last_result": source["last_result"],
-        "stale": stale,
-        "unverified_fields": [
-            "Employer identity",
-            "Company size",
-            "Financial stability",
-            "Employee reviews",
-            "Hiring growth",
-            "Sponsorship history",
-        ],
-        "limitations": [
-            "Counts describe cached listings, not total company vacancies.",
-            "Company name is the configured source label.",
-            "Department counts use provider-supplied labels.",
-            "No independent company research was performed.",
-        ],
-    }

@@ -3,26 +3,43 @@
 import { useState } from "react";
 import { getResume, listResumes } from "@/lib/career";
 import { getDocumentContext } from "@/lib/application-documents";
-import type { JobDetail } from "@/lib/discovery";
+import { getJobIntelligence, type JobDetail } from "@/lib/discovery";
+import type { JobIntelligenceResult } from "@/lib/matching";
 import { assessEligibility, assessResume, type EligibilityResult, type ResumeAssessment } from "@/lib/resume-assessment";
 
 import "./JobIntelligence.css";
 
-type Props = { disabled: boolean } & ({ job: JobDetail; applicationId?: never } |
+type Props = { disabled: boolean; section?: "Compatibility" | "Company" } & ({ job: JobDetail; applicationId?: never } |
   { applicationId: string; job?: never });
 
-export default function JobIntelligence({ job, applicationId, disabled }: Props) {
+export default function JobIntelligence({ job, applicationId, disabled, section = "Compatibility" }: Props) {
+  const [intelligence, setIntelligence] = useState<JobIntelligenceResult | null>(null);
   const [assessment, setAssessment] = useState<ResumeAssessment | null>(null);
   const [eligibility, setEligibility] = useState<EligibilityResult[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [metricsUnavailable, setMetricsUnavailable] = useState(false);
+
+  async function loadIntelligence(id: string) {
+    setMetricsUnavailable(false);
+    try {
+      setIntelligence(await getJobIntelligence(id));
+    } catch {
+      setMetricsUnavailable(true);
+    }
+  }
 
   async function analyze() {
     setBusy(true);
     setAssessment(null);
+    setIntelligence(null);
     setEligibility([]);
     setMessage("");
+    setMetricsUnavailable(false);
     try {
+      if (job) {
+        await loadIntelligence(job.id);
+      }
       const context = applicationId ? await getDocumentContext(applicationId) : null;
       const description = (job?.assessment_description ?? job?.description ?? context?.job.description) || "";
       if (!description.trim()) throw new Error("Add a posting description in Discover to assess this role.");
@@ -51,6 +68,26 @@ export default function JobIntelligence({ job, applicationId, disabled }: Props)
   const preferredGaps = gaps.filter(item => item.importance === "preferred");
   const lowConfidence = (assessment?.technicalCriteriaCount ?? 0) < 3;
 
+  if (section === "Company" && job) {
+    const company = intelligence?.company;
+    return <section className="ji-panel">
+      <div className="ji-heading">
+        <h3>{company?.company ?? job.company}</h3>
+        <button type="button" className="secondary-button" disabled={busy || disabled}
+          onClick={() => {
+            setBusy(true);
+            void loadIntelligence(job.id).finally(() => setBusy(false));
+          }}>
+          {busy ? "Loading…" : "Load company summary"}
+        </button>
+      </div>
+      {metricsUnavailable ? <p role="status">Company summary is temporarily unavailable.</p> : company ? <>
+        <p>{company.open_listings} open listings in the indexed board</p>
+        <p className="muted">{company.provenance}{company.stale ? " · Cached data may be stale" : ""}</p>
+      </> : intelligence && <p>No indexed company summary is available for this listing.</p>}
+    </section>;
+  }
+
   return (
     <section className="ji-panel">
       <div className="ji-heading">
@@ -60,6 +97,46 @@ export default function JobIntelligence({ job, applicationId, disabled }: Props)
         </button>
       </div>
       {message && <p role="status" className="muted">{message}</p>}
+      {metricsUnavailable && <p role="status">Compatibility scores are temporarily unavailable.</p>}
+      {intelligence && <>
+        <div className="ji-metrics" aria-label="Compatibility scores">
+          {[
+            { label: "Overall Match", value: intelligence.matching.score },
+            { label: "Estimated ATS Alignment", value: intelligence.resume_alignment?.score },
+            { label: "Evidence Coverage", value: intelligence.matching.applicable_weight
+              ? intelligence.matching.evidence_coverage : null },
+          ].map(({ label, value }) => (
+            <div className="ji-metric" key={label}>
+              <span>{label}</span>
+              <strong>{value == null ? "Insufficient evidence" : `${value}%`}</strong>
+            </div>
+          ))}
+        </div>
+        <details className="ji-details">
+          <summary>Scoring and supporting evidence</summary>
+          <p>Overall Match uses weighted profile evidence. Evidence Coverage is the share of applicable weight evaluated.</p>
+          <p>Estimated ATS Alignment measures active-resume mentions across at least three identified required or preferred skills. Required skills count twice. This is an internal estimate.</p>
+          <ul>
+            {intelligence.matching.dimensions.map(dimension => (
+              <li key={dimension.name} data-match-status={dimension.status}>
+                <strong>{dimension.name.replaceAll("_", " ")}</strong>
+                {" · "}{{
+                  matched: "Evidence found", mismatch: "Confirmed mismatch",
+                  unknown: "Needs review", not_applicable: "Not applicable",
+                }[dimension.status]}<p>{dimension.explanation}</p>
+              </li>
+            ))}
+            {intelligence.matching.qualifications.map(item => (
+              <li key={JSON.stringify([item.skill, item.importance])}>
+                <strong>{item.skill}</strong>{" · "}{item.importance}{" · "}{{
+                  profile_match: "Declared in profile", resume_mention: "Mentioned in resume",
+                  not_evidenced: "Needs review",
+                }[item.status]}<p>{item.listing_evidence}</p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      </>}
       {assessment && <>
         {assessment.technicalCriteriaCount === 0
           ? <p>Technical alignment unavailable from the extracted requirements.</p>

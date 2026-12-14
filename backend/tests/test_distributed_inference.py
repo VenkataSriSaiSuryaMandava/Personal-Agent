@@ -20,7 +20,7 @@ KEY = b'a'*32
 
 
 @pytest.fixture
-def service(tmp_path, monkeypatch):
+def service(tmp_path, monkeypatch, request):
     from aegis.distributed import dispatch
     import tempfile
     from pathlib import Path
@@ -42,8 +42,77 @@ def service(tmp_path, monkeypatch):
     guard = rpc.ReplayGuard(KEY,tmp_path/'replay.sqlite')
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert,key)
-    with TLSServer(('127.0.0.1',0),handler(guard,enabled,lambda **kw:provider),tls) as server:
+    factory = lambda **kw: provider
+    if getattr(request, "param", None) == "vault":
+        from aegis.distributed import inference_server, provider_vault
+        from aegis.models import openai_compatible
+        from aegis.policy import DataClass
+
+        vault = provider_vault.ProviderVault(tmp_path / "vault.sqlite", b"v" * 32)
+        record = vault.execute(
+            provider_vault.VaultRequest(action="list"), "synthetic-vault-key"
+        )["connections"][0]
+        vault.execute(provider_vault.VaultRequest(
+            action="configure", provider="gemini", revision=record["revision"],
+            model=GEMINI_MODEL, enabled=True,
+        ))
+        route = openai_compatible.ReviewedRoute(
+            "gemini", GEMINI_MODEL, "gemini", "fixture-account",
+            frozenset({DataClass.PUBLIC}), per_minute=2, credential_revision=record["revision"],
+        )
+        monkeypatch.setattr(openai_compatible, "APPROVED_ROUTES", (route,))
+        monkeypatch.setattr(provider_vault, "configured_vault", lambda: vault)
+
+        def vault_factory(*, api_key, model):
+            assert api_key == "synthetic-vault-key"
+            assert model == GEMINI_MODEL
+            return provider
+
+        monkeypatch.setattr(inference_server, "GeminiProvider", vault_factory)
+        factory = None
+
+    elif getattr(request, "param", None) in {"groq", "openrouter", "omniroute", "freellmapi"}:
+        from aegis.distributed import dynamic_inference, provider_vault
+        from aegis.models import openai_compatible
+        from aegis.policy import DataClass
+
+        identifier = request.param
+        model = "fixture/model:free"
+        vault = provider_vault.ProviderVault(tmp_path / "vault.sqlite", b"v" * 32)
+        record = next(row for row in vault.execute(provider_vault.VaultRequest(action="list"))["connections"]
+                      if row["provider"] == identifier)
+        vault.execute(provider_vault.VaultRequest(
+            action="replace", provider=identifier, revision=record["revision"],
+            credential="synthetic-wire-key",
+        ))
+        record = next(row for row in vault.execute(provider_vault.VaultRequest(action="list"))["connections"]
+                      if row["provider"] == identifier)
+        vault.execute(provider_vault.VaultRequest(
+            action="configure", provider=identifier, revision=record["revision"],
+            model=model, enabled=True,
+        ))
+        route = openai_compatible.ReviewedRoute(
+            identifier, model, "fixture-upstream", "fixture-account",
+            frozenset({DataClass.SYNTHETIC}), credential_revision=record["revision"],
+        )
+        monkeypatch.setattr(openai_compatible, "APPROVED_ROUTES", (route,))
+        monkeypatch.setattr(provider_vault, "configured_vault", lambda: vault)
+        adapter = openai_compatible.OpenAICompatibleProvider
+        wire = MagicMock()
+        wire.return_value.__enter__.return_value.read.return_value = json.dumps({
+            "model": model, "choices": [{"finish_reason": "stop", "message": {"content": "verified fixture"}}],
+            "usage": {"total_tokens": 3},
+        }).encode()
+        monkeypatch.setattr(openai_compatible, "OpenAICompatibleProvider",
+                            lambda route, key: adapter(route, key, open_request=wire))
+        provider = wire
+        factory = None
+
+    with TLSServer(('127.0.0.1',0),handler(guard,enabled,factory),tls) as server:
         monkeypatch.setattr(rpc,'URL',f'https://localhost:{server.server_port}'+rpc.PATH)
+        if isinstance(provider, MagicMock):
+            monkeypatch.setattr(dynamic_inference, "DYNAMIC_URL", rpc.URL + "/reviewed")
+
         thread = threading.Thread(target=server.serve_forever,daemon=True)
         thread.start()
         try:
@@ -67,6 +136,69 @@ def test_real_provider_request_over_tls(service):
     assert request.full_url.startswith('https://generativelanguage.googleapis.com/')
     assert json.loads(request.data)['contents'][0]['parts'][0]['text']==TRUSTED_PROMPTS[PromptId.GENERAL_KNOWLEDGE].text
     assert enabled.call_count>=3
+
+
+@pytest.mark.parametrize("service", ["vault"], indirect=True)
+def test_vault_dispatch_binds_classification_revision_and_durable_quota(service):
+    from aegis.distributed import provider_vault
+    from aegis.security.rate_limit import RateLimitExceeded
+
+    provider, _, guard, _ = service
+    with pytest.raises(GatewayDenied):
+        rpc.remote_inference(PromptId.JOB_SEARCH_DEMO, GEMINI_MODEL, recheck=lambda: None)
+    assert not provider._opener.open.called
+    assert rpc.remote_inference(
+        PromptId.GENERAL_KNOWLEDGE, GEMINI_MODEL, recheck=lambda: None,
+    ) == "verified fixture"
+    provider._opener.reset_mock()
+
+    vault = provider_vault.configured_vault()
+
+    def replace_before_dispatch():
+        record = vault.execute(provider_vault.VaultRequest(action="list"))["connections"][0]
+        vault.execute(provider_vault.VaultRequest(
+            action="replace", provider="gemini", revision=record["revision"],
+            credential="synthetic-replacement",
+        ))
+
+    with pytest.raises(GatewayDenied):
+        rpc.remote_inference(PromptId.GENERAL_KNOWLEDGE, GEMINI_MODEL, recheck=replace_before_dispatch)
+    assert not provider._opener.open.called
+
+    reopened = rpc.ReplayGuard(guard.key, guard.path)
+    with pytest.raises(RateLimitExceeded):
+        reopened.reserve({"nonce": "sibling-route", "model": "other-model"},
+                         quota_group="fixture-account", per_minute=2)
+    reopened.reserve({"nonce": "independent-route", "model": "other-model"},
+                     quota_group="other-account", per_minute=2)
+
+
+@pytest.mark.parametrize("service", ["groq", "openrouter", "omniroute", "freellmapi"], indirect=True)
+def test_alternate_signed_dispatch_and_shared_backoff(service):
+    from aegis.distributed.dynamic_inference import remote_reviewed
+    from aegis.distributed.usage_report import summarize
+    from aegis.models.openai_compatible import APPROVED_ROUTES, ENDPOINTS
+    from aegis.security.rate_limit import RateLimitExceeded
+
+    wire, _, guard, _ = service
+    route, = APPROVED_ROUTES
+    args = ("reviewed_conversation", "synthetic", route.model, "Synthetic fixture")
+    result = remote_reviewed(*args, provider=route.provider, recheck=lambda: None)
+    assert result.text == "verified fixture"
+    assert wire.call_args.args[0].full_url == ENDPOINTS[route.provider]
+
+    report = summarize(guard.path)
+    assert report["providers"][route.provider]["outcomes"]["completed"] == 1
+    assert report["upstreams"]["fixture-upstream"]["reported_tokens"]["total_tokens"]["known_total"] == 3
+
+    wire.side_effect = urllib.error.HTTPError("https://fixture.invalid", 429, "Fixture quota", {}, None)
+    with pytest.raises(RateLimitExceeded):
+        remote_reviewed(*args, provider=route.provider, recheck=lambda: None)
+    reopened = rpc.ReplayGuard(guard.key, guard.path)
+    with pytest.raises(RateLimitExceeded, match="cooling down"):
+        reopened.reserve({"nonce": "sibling", "model": "fixture"}, quota_group=route.quota_group)
+    assert summarize(guard.path)["outcomes"]["quota_declined"] == 1
+    assert wire.call_count == 2
 
 
 def test_replay_rejected_over_tls(service):

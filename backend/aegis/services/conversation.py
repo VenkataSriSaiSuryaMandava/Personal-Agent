@@ -15,6 +15,8 @@ from aegis.security.content_review import require_reviewed_content
 from aegis.security.gateway import (
     GatewayContext, GatewayDenied, OutboundGateway,
 )
+from aegis.security.rate_limit import RateLimitExceeded
+from aegis.models.openai_compatible import reviewed_route
 from aegis.security.runtime_controls import runtime_controls
 
 ALLOWED_MODEL = GEMINI_MODEL
@@ -33,7 +35,7 @@ If information is uncertain or depends on current events, say so.
 """
 
 
-def check_enabled():
+def check_enabled(*, explicit_routes=False):
     if (
         os.getenv("AEGIS_CLOUD_ENABLED") != "1"
         or os.getenv("AEGIS_CUSTOM_CLOUD_ENABLED") != "1"
@@ -43,17 +45,19 @@ def check_enabled():
         raise GatewayDenied("Reviewed cloud conversation disabled")
     revision = runtime_controls.require_cloud()
 
-    resolve_model(ACTIVE_PROVIDER)
+    if not explicit_routes:
+        resolve_model(ACTIVE_PROVIDER)
     return revision
 
 
 def run_conversation(payload: ConversationRequest, *, reauthorize=None) -> ConversationResponse:
-    revision = check_enabled()
+    explicit_routes = bool(payload.routes)
+    revision = check_enabled(explicit_routes=explicit_routes)
 
     def recheck():
         if reauthorize is not None:
             reauthorize()
-        if check_enabled() != revision:
+        if check_enabled(explicit_routes=explicit_routes) != revision:
             raise GatewayDenied("Cloud settings changed")
 
     classification = DataClass(payload.classification)
@@ -65,9 +69,10 @@ def run_conversation(payload: ConversationRequest, *, reauthorize=None) -> Conve
     transcript = assemble_context(payload)
     recheck()
     prompt = FORMAT_INSTRUCTIONS + "\nConversation transcript (JSON):\n" + transcript
-    model = resolve_model(ACTIVE_PROVIDER)
-
-    if os.getenv("AEGIS_DISTRIBUTED_INFERENCE") == "1":
+    distributed = os.getenv("AEGIS_DISTRIBUTED_INFERENCE") == "1"
+    if payload.routes and not distributed:
+        raise GatewayDenied("Explicit provider selection requires the gateway")
+    if distributed:
         from aegis.distributed.dynamic_inference import (
             remote_reviewed,
         )
@@ -79,6 +84,27 @@ def run_conversation(payload: ConversationRequest, *, reauthorize=None) -> Conve
         limiter.acquire()
         recheck()
 
+        if payload.routes:
+            routes = [
+                reviewed_route(selection.provider, selection.model, classification)
+                for selection in payload.routes
+            ]
+            exhausted = set()
+            for route in routes:
+                if route.quota_group in exhausted:
+                    continue
+                try:
+                    response = remote_reviewed(
+                        "reviewed_conversation", classification.value, route.model, prompt,
+                        provider=route.provider, recheck=recheck,
+                    )
+                except RateLimitExceeded:
+                    exhausted.add(route.quota_group)
+                    continue
+                return ConversationResponse(provider=route.provider, model=route.model, message=response.text)
+            raise RateLimitExceeded("Approved upstream quota reached")
+
+        model = resolve_model(ACTIVE_PROVIDER)
         response = remote_reviewed(
             "reviewed_conversation",
             classification.value,
@@ -94,6 +120,7 @@ def run_conversation(payload: ConversationRequest, *, reauthorize=None) -> Conve
             message=response.text,
         )
 
+    model = resolve_model(ACTIVE_PROVIDER)
     provider = create_provider(
         ACTIVE_PROVIDER,
         model,

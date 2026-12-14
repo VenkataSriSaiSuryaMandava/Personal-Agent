@@ -12,6 +12,16 @@ class Turn(BaseModel):
     assistant: str = Field(min_length=1, max_length=20000)
 
 
+ProviderId = Literal["gemini", "groq", "openrouter", "omniroute", "freellmapi"]
+
+
+class InferenceSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    provider: ProviderId
+    model: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_./:-]{0,127}$")
+
+
 class ConversationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -20,6 +30,7 @@ class ConversationRequest(BaseModel):
     classification: Literal["public", "synthetic", "personal", "sensitive", "unknown"]
     approved: bool
     persist: bool = False
+    routes: list[InferenceSelection] = Field(default_factory=list, max_length=3)
     conversation_id: str | None = Field(
         default=None,
         min_length=36,
@@ -63,7 +74,7 @@ class ConversationRequest(BaseModel):
 
 class ConversationResponse(BaseModel):
     status: Literal["completed"] = "completed"
-    provider: Literal["gemini"] = "gemini"
+    provider: ProviderId = "gemini"
     model: str
     message: str
     transmitted: Literal[True] = True

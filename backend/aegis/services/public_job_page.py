@@ -1130,7 +1130,145 @@ def extract_job(html, url=None):
     }
 
 
-def retrieve_bounded(url, *, check_permission):
+def extract_visible_evidence(html):
+    """Return bounded visible text, not an asserted job posting."""
+    class VisibleEvidenceParser(HTMLParser):
+        VOID = {
+            "area", "base", "br", "col", "embed",
+            "hr", "img", "input", "link", "meta",
+            "param", "source", "track", "wbr",
+        }
+
+        IGNORED = {
+            "head", "script", "style", "template",
+            "noscript", "iframe", "svg", "nav",
+            "footer", "form", "button", "aside",
+        }
+
+        BLOCKS = {
+            "main", "article", "section", "div",
+            "p", "li", "br", "h1", "h2", "h3",
+            "h4", "h5", "h6", "tr",
+        }
+
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.stack = []
+            self.parts = []
+            self.size = 0
+            self.invalid = False
+            self.truncated = False
+
+        def append(self, value):
+            remaining = 24000 - self.size
+
+            if len(value) > remaining:
+                self.truncated = True
+
+            if remaining > 0:
+                selected = value[:remaining]
+                self.parts.append(selected)
+                self.size += len(selected)
+
+        def handle_starttag(self, tag, attrs):
+            if len(self.stack) >= 128:
+                self.invalid = True
+                return
+
+            attributes = dict(attrs)
+
+            hidden = (
+                (self.stack and self.stack[-1][1])
+                or tag in self.IGNORED
+                or "hidden" in attributes
+                or attributes.get("aria-hidden") == "true"
+                or (
+                    "display:none" in
+                    (attributes.get("style") or "")
+                    .replace(" ", "").lower()
+                )
+                or (
+                    "visibility:hidden" in
+                    (attributes.get("style") or "")
+                    .replace(" ", "").lower()
+                )
+            )
+
+            if not hidden and tag in self.BLOCKS:
+                self.append("\n")
+
+            if tag not in self.VOID:
+                self.stack.append((tag, bool(hidden)))
+
+        def handle_startendtag(self, tag, attrs):
+            self.handle_starttag(tag, attrs)
+
+            if tag not in self.VOID:
+                self.handle_endtag(tag)
+
+        def handle_endtag(self, tag):
+            for position in range(
+                len(self.stack) - 1, -1, -1
+            ):
+                if self.stack[position][0] == tag:
+                    hidden = self.stack[position][1]
+                    del self.stack[position:]
+
+                    if not hidden and tag in self.BLOCKS:
+                        self.append("\n")
+
+                    return
+
+        def handle_data(self, data):
+            if self.stack and self.stack[-1][1]:
+                return
+
+            self.append(data)
+
+    parser = VisibleEvidenceParser()
+    parser.feed(html)
+    parser.close()
+
+    if parser.invalid:
+        raise PageRejected("Invalid page structure")
+
+    text = "".join(parser.parts)
+
+    text = "".join(
+        character
+        for character in text
+        if unicodedata.category(character) not in {"Cc", "Cf"}
+        or character in "\n\r\t"
+    )
+
+    lines = [
+        " ".join(line.split())
+        for line in text.splitlines()
+        if line.strip()
+    ]
+
+    if len(lines) > 300:
+        parser.truncated = True
+
+    text = "\n".join(lines[:300])
+
+    if len(text.strip()) < 80:
+        raise PageUnavailable(
+            "Insufficient public page evidence",
+            reason="extraction_incomplete",
+        )
+
+    return {
+        "text": text,
+        "truncated": parser.truncated,
+        "posting_verified": False,
+        "evidence_kind": "visible_public_text",
+    }
+
+
+def retrieve_bounded(
+    url, *, check_permission, allow_evidence=False,
+):
     """Run untrusted webpage parsing with a hard process deadline."""
 
     import os
@@ -1141,6 +1279,9 @@ def retrieve_bounded(url, *, check_permission):
 
     from pathlib import Path
     from tempfile import TemporaryDirectory
+
+    if type(allow_evidence) is not bool:
+        raise ValueError("Invalid evidence option")
 
     check_permission()
     validate_url(url)
@@ -1172,7 +1313,10 @@ def retrieve_bounded(url, *, check_permission):
 
         try:
             process.stdin.write(
-                json.dumps({"url": url}).encode()
+                json.dumps({
+                    "url": url,
+                    "allow_evidence": allow_evidence,
+                }).encode()
                 + b"\n"
             )
             process.stdin.flush()
@@ -1261,6 +1405,39 @@ def retrieve_bounded(url, *, check_permission):
                             "Job page unavailable",
                             reason=reason,
                         )
+
+                    elif event == "evidence":
+                        check_permission()
+
+                        if not allow_evidence:
+                            raise PageRejected(
+                                "Unexpected evidence response"
+                            )
+
+                        evidence = result["evidence"]
+
+                        if (
+                            type(evidence) is not dict
+                            or set(evidence) != {
+                                "text", "truncated",
+                                "posting_verified",
+                                "evidence_kind", "final_url",
+                            }
+                            or type(evidence["text"]) is not str
+                            or not 80 <= len(evidence["text"]) <= 24000
+                            or type(evidence["truncated"]) is not bool
+                            or evidence["posting_verified"] is not False
+                            or evidence["evidence_kind"] != "visible_public_text"
+                        ):
+                            raise PageRejected(
+                                "Invalid evidence response"
+                            )
+
+                        validate_url(evidence["final_url"])
+
+                        return {
+                            "public_evidence": evidence,
+                        }
 
                     elif event == "result":
                         check_permission()
@@ -1456,6 +1633,29 @@ def _worker():
                 url=page.get("final_url"),
             )
         except PageUnavailable as exc:
+            if (
+                request.get("allow_evidence") is True
+                and exc.reason in {
+                    "retrieval_failed",
+                    "extraction_failed",
+                    "extraction_incomplete",
+                }
+            ):
+                permission()
+
+                evidence = extract_visible_evidence(
+                    page["html"],
+                )
+
+                emit(
+                    "evidence",
+                    evidence={
+                        **evidence,
+                        "final_url": page["final_url"],
+                    },
+                )
+                return
+
             emit(
                 "unavailable",
                 reason=exc.reason if exc.reason != "retrieval_failed" else "extraction_failed",

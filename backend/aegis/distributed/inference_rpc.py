@@ -58,6 +58,12 @@ class ReplayGuard:
                 status TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER,
                 total_tokens INTEGER, elapsed_ms INTEGER)""")
 
+            db.execute("""CREATE TABLE IF NOT EXISTS dispatch_routes (
+                nonce TEXT PRIMARY KEY, provider TEXT NOT NULL,
+                upstream TEXT NOT NULL, quota_group TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS upstream_backoff (
+                quota_group TEXT PRIMARY KEY, until INTEGER NOT NULL)""")
+
     def recover_interrupted(self):
         """At exclusive startup, preserve quota and never replay a lost response."""
         with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
@@ -65,7 +71,7 @@ class ReplayGuard:
 
     def finish(self, nonce, status, usage, elapsed):
         if (
-            status not in {"completed", "denied", "uncertain"}
+            status not in {"completed", "denied", "uncertain", "quota_declined"}
             or type(usage) is not dict
             or type(elapsed) is not int
             or elapsed < 0
@@ -96,19 +102,37 @@ class ReplayGuard:
                         "Pending accounting record unavailable"
                     )
 
+                if status == "quota_declined":
+                    db.execute("""INSERT INTO upstream_backoff(quota_group, until)
+                        SELECT quota_group, ? FROM dispatch_routes WHERE nonce = ?
+                        ON CONFLICT(quota_group) DO UPDATE SET until = MAX(until, excluded.until)""",
+                        (int(time.time()) + 60, nonce))
+
         except (sqlite3.Error, OSError, OverflowError):
             raise UsageStorageUnavailable("Accounting unavailable") from None
 
-    def reserve(self, claims):
+    def reserve(self, claims, *, quota_group="gemini", per_minute=3, per_day=30,
+                provider="gemini", upstream="gemini"):
         # Independent hard cap; never share the backend's private database.
         try:
             with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
                 db.execute('BEGIN IMMEDIATE')
                 now = int(time.time())
-                reserve_usage(db, now)
-                db.execute("DELETE FROM dispatch_usage WHERE created_at < ?", (now - 30*86400,))
+                db.execute("DELETE FROM upstream_backoff WHERE until <= ?", (now,))
+                if db.execute("SELECT 1 FROM upstream_backoff WHERE quota_group = ?", (quota_group,)).fetchone():
+                    raise RateLimitExceeded("Upstream quota cooling down")
+                reserve_usage(
+                    db, now, quota_group=quota_group,
+                    per_minute=per_minute, per_day=per_day,
+                )
+                oldest = now - 30 * 86400
+                db.execute("""DELETE FROM dispatch_routes WHERE nonce IN
+                    (SELECT nonce FROM dispatch_usage WHERE created_at < ?)""", (oldest,))
+                db.execute("DELETE FROM dispatch_usage WHERE created_at < ?", (oldest,))
                 db.execute("""INSERT INTO dispatch_usage(nonce,created_at,model,status)
                     VALUES (?,?,?,'pending')""", (claims['nonce'], now, claims['model']))
+                db.execute("INSERT INTO dispatch_routes VALUES (?,?,?,?)",
+                           (claims["nonce"], provider, upstream, quota_group))
         except (sqlite3.Error, OSError):
             raise UsageStorageUnavailable('Inference service usage storage unavailable') from None
 

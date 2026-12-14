@@ -1,4 +1,45 @@
+## End-of-day consolidation — 2026-12-13
+
+Recorded: 2026-12-14T07:01:28.750977+00:00
+
+- B4 Career and Research services, provider credential
+  management, provider dispatch infrastructure and browser
+  acceptance tooling are included in this development batch.
+- Backend regression, frontend lint, TypeScript and frontend
+  functional tests passed during local consolidation.
+- Live external inference remains disabled pending verified
+  free-only provider eligibility and valid route configuration.
+- OmniRoute, FreeLLMAPI and OpenCode activation remain pending.
+- Real Career retrieval, global ranking and full Owner
+  acceptance remain incomplete.
+- Cloud Owner access remains a deferred release blocker.
+- Additional authorized spending remains zero.
+- Production remains v0.4.0.
+- Merge and release acceptance must not be inferred from
+  local validation or pull-request creation.
+- Continue with provider activation and Career retrieval
+  from the next verified checkpoint.
+
+
 # Aegis master project handover
+
+## Permanent development and browser acceptance policy
+
+Operate in Auto mode with the narrowest sufficient workspace permissions. Carry out routine implementation, approved dependency installation, testing, browser acceptance, local activation, screenshots, GitHub tracking and handover updates independently. Request Owner involvement for essential authentication, secure credential entry, destructive work, spending, production deployment or security-sensitive decisions outside the approved scope. Preserve the existing working tree, authentication, sandbox protections, private records, vault keys, backups, rollback resources and release controls.
+
+After meaningful frontend or functional changes, navigate the running local app with a pinned, reviewed Microsoft Playwright MCP in an Aegis-only browser profile or isolated context. Test the affected controls, navigation, forms, filters and workflows. Inspect sanitized console errors and failed requests. Use structured snapshots for interaction checks and screenshots for visual verification. Check dark and light themes, responsive alignment, overflow and independent scrolling. Fix confirmed defects and rerun targeted acceptance. Add reusable end-to-end coverage where appropriate.
+
+Use synthetic data and a separate synthetic deployment for Owner and Guest credential acceptance. Keep real API keys, passwords, reveal screens, tokens, private resumes and records out of screenshots, logs, browser snapshots and model context. Save sanitized evidence under `~/Downloads/Aegis_Test_Evidence/`. Restrict browser access to authorized Aegis origins and keep browser and host sandboxing enabled. Verify tool discovery, navigation and screenshot capture before recording MCP acceptance. Record any client restart required to reload changed configuration.
+
+## 2026-12-13 · Career recovery local activation
+
+Branch `backend` at `3e2301eb0f1f0f0a619eff333d13085574037d87`, with the existing uncommitted B4 changes preserved. Production remains v0.4.0. See `~/Downloads/Aegis_Career_Recovery_Report.md` for backup names, verification and the combined browser checklist.
+
+- Implemented a shared Career role limit for resume discovery, controlled HTTP 503 responses for worker failures, nullable company refresh outcomes in the workflow contract, and private deployment controls that disable Gemini and grounded search. No provider requests were made.
+- Tested with 2,235 backend passes, including synthetic Career and Research Unix socket exchanges. Frontend lint, TypeScript and 14 functional tests passed. Local service probes completed indexed discovery, assessment and company summary. Protected frontend routes denied unauthenticated requests.
+- Built private images once and activated locally using the OrbStack connected wrapper. A frontend-only recreation selected the newly built image. All eleven services healthy. Owner schema 16 and gateway user version 0 passed SQLite integrity and foreign key checks before activation on the backup copies and after activation on the live databases. No migrations. Rollback tags use `pre-career-recovery-3e2301e`.
+- Owner and Guest authenticated browser acceptance remains pending. The prior browser failure has not been reproduced at the service layer. Local activation is not a merge or a production deployment. Keep issues open through reviewed merge and browser acceptance.
+- Next run the combined browser checklist against the activated local images. Capture sanitized route status and visible errors if a workflow fails. Keep external inference disabled until a free-only guarantee can be enforced. The deferred retrieval, ranking, ATS, intelligence, usability and integration scope is listed in the report.
 
 ## 2026-12-12 · B3 nine-service activation and acceptance
 
@@ -360,3 +401,51 @@ POST /api/v1/workspaces/memory/context accepts only memory_id and expected_revis
 ## Next checkpoint
 
 Prioritize revocation and cancellation around in-flight provider requests, provider terms review and per-route parity before migrating any additional provider traffic. Add a revision-aware Owner memory selector, workflow presentation, isolated session browser coverage and certificate rotation testing. Keep production, private provider access and RAG unchanged pending separate review.
+
+## 2026-12-13 · Multi-provider and Career implementation checkpoint
+
+The local `backend` branch remains at `3e2301eb0f1f0f0a619eff333d13085574037d87`. The earlier uncommitted Career, Research, and retrieval implementation remains in place. Production remains v0.4.0. Cloud Owner access remains a required release blocker.
+
+- GitHub Project #5 gained issues #139–#151 under #121, #107 and #127. Reuse #128–#131 for the compact workspace scope, #103 for global ranking, #90 for release-wide spending enforcement, and #115 for general secure credential management.
+- Career's primary resume action now searches the local index. Board refresh remains in the source controls. Existing candidate paging is preserved and ranks the evaluated candidate page. The details pane uses the local assessment contract to show Overall Match, Estimated ATS Alignment and Evidence Coverage. The ATS estimate uses explicit required and preferred skills, assigns weights of 2 and 1 respectively, and requires three identified criteria. Company summaries use indexed board evidence. Eligibility retains its separate review.
+- AI Providers diagnostics now list Gemini, Groq Cloud, OpenRouter, OmniRoute and FreeLLMAPI. The four new connections are unavailable for dispatch. The running Owner and gateway deployments retain disabled AI and grounding flags. The existing Gemini secret is supplied to the gateway by the local runtime configuration and remains in place. There is no new credential-entry or reveal workflow.
+- Verified current online SQLite snapshots in the existing mounted volumes with basename suffixes `career-recovery-20261214T004115Z-aegis.sqlite3` and `career-recovery-20261214T004115Z-replay.sqlite3`. Both passed integrity and foreign-key checks. Owner schema 16 and gateway user version 0. This batch makes no schema change.
+- The upstream screening found MIT license files and an additional personal-experimentation notice on the FreeLLMAPI repository. Resolve its applicability and upstream terms before application use. Verify the pinned gateways' egress, authentication, telemetry and dependency closure before connecting credentials. Keep OpenCode and any gateway outside the existing eleven-service runtime until validation.
+- Preserve the retrieval roadmap in #89–#106, including Crawlee, Apify and MCP, enterprise ATS platforms, independent employer sources, permitted search and rendering, fallback, employer classification, FTS5, global ranking and incremental deduplication.
+
+### Local activation and verification
+
+Both private images built and the consolidated activation returned all eleven OrbStack services healthy. The Owner and gateway AI and grounding switches are disabled. Read-only indexed discovery, assessment and Research summary completed after activation. The unauthenticated Career and workflow API checks returned 401. Database integrity and foreign keys passed after activation. Rollback tags are `aegis-private-backend:pre-multiprovider-career-3e2301e` and `aegis-private-frontend:pre-multiprovider-career-3e2301e`. Observed container memory was 322.42 MiB before and 292.56 MiB immediately after activation, excluding optional gateways because none were installed.
+
+The consolidated suite passed 2,235 backend tests and the targeted run with the newly added ATS weighting test passed 94. Frontend lint, TypeScript, the fourteen functional tests and the private production build passed. Authenticated Chrome Owner overview rendered. Career actions, responsive layout and Guest still require browser acceptance. Issues #147–#149 are in Acceptance Testing, #139, #143 and #150 are in Progress, and #140 is Blocked. Remaining new issues are in Backlog.
+
+Next checkpoint is Owner and Guest Career acceptance and an isolated provider eligibility and credential-management batch. Keep live inference disabled pending free-only enforcement. The implementation report and backlog export contain the complete issue inventory and combined acceptance checklist.
+
+## 2026-12-13 · Secure AI credential vault activated locally
+
+`backend` remains at `3e2301eb0f1f0f0a619eff333d13085574037d87` with prior changes intact. No production deployment. See ~/Downloads/Aegis_AI_Integration_Completion_Report.md for verified backup paths, local credential-entry instructions, issue statuses and audit details.
+
+- All eleven OrbStack services are healthy after a single local activation. Owner schema 16 and gateway replay schema 0 passed integrity and foreign-key checks before and after. Durable database snapshots were copied to ~/.aegis/backups and independently verified. Isolated rehearsal used copies and a synthetic Gemini key before activation.
+- Gateway-only AES-256-GCM vault is operational. Confirmed encrypted import exactly matches the legacy Gemini runtime value, which is retained for rollback. A separate private key recovery copy is under ~/.aegis/key-recovery, outside the encrypted vault database backup directory. Rollback images are tagged `pre-ai-vault-3e2301e` for backend and frontend. Preserve both gateway volumes.
+- Owner Settings can manage credentials for five independent entries. Reveal requires a fresh Owner password, an uncached response and one-use gateway authorization bound to the exact credential revision. Authenticated interactive browser acceptance remains pending. Never paste provider secrets in chat.
+- 118 targeted backend tests, frontend lint, TypeScript and the private production images passed. A prior fixture run required loopback bind approval. No live provider calls or spend. New OpenAI-compatible adapters and same-account fallback tests use fixtures. Provider dispatch wiring and persistent shared quotas remain open, and the live eligibility list is empty.
+- Reviewed pinned source and lockfiles for OmniRoute and FreeLLMAPI. Their production-scope npm audit counts were one moderate and 27 total respectively, including two critical for FreeLLMAPI. Gateway installs and OpenCode remain blocked on remediation and isolated authenticated operation. Keep FreeLLMAPI out of public builds while intended use and upstream terms are unresolved. Existing issues #90, #115 and #139–#146 retain live tracking. Career and crawler scope are preserved.
+
+## 2026-12-13 · Browser acceptance and provider settings recovery
+
+- The local frontend now presents five provider cards with credential, eligibility and availability status, one fallback status, and native dialogs for credential and connection actions. An explicit loopback-only origin setting supports isolated test deployment while enforcing matching Host and Origin headers. Fixed the Career desktop scroll regression so the results and detail panels scroll independently. The mobile layout keeps its dedicated detail view.
+- Microsoft Playwright MCP `0.0.87` is pinned and configured as `aegis-playwright`. Fresh Codex CLI `0.177.4` verified tool discovery, public Aegis navigation and screenshot capture. Sandboxed Chrome uses an isolated context with access constrained to the two authorized loopback origins. Existing CLI processes should exit and reopen the thread with `codex resume` to load the added MCP server.
+- The isolated browser fixture verified credential entry, replacement, masking, incorrect password rejection, authenticated reveal, timed masking, restart persistence, removal, expired-session behavior, logout and Guest denial. Signed one-use authorization is supported by its backend fixture. Synthetic Career checks verified resume upload and activation, indexed matching and ranking, score and qualification details, job detail tabs, search and filters, independent desktop detail scrolling, application saving and narrow layout. Review the sanitized captures and acceptance report in `~/Downloads/Aegis_Test_Evidence/`. Actual Owner acceptance remains open.
+- Tested with 123 targeted and 2,246 consolidated backend passes, 14 frontend functional passes, frontend lint and TypeScript, and the final production frontend build. Activated the verified frontend locally. All eleven private services reported healthy and the other ten container IDs matched their pre-change values. Public entry returned 200 and anonymous credential access returned 401. Verified read-only Owner, gateway and encrypted vault backups. Owner schema 16. Preserve the prior rollback resources and the frontend tags `pre-provider-settings-20261214t023130z` and `pre-career-scroll-fix-3e2301e`. After activation the observed aggregate was 302.75 MiB and 0.97% sampled CPU.
+- Vault-backed Gemini dispatch and durable shared account reservations passed synthetic TLS tests. This backend change remains local source work. Runtime AI and grounding are disabled and the approval list is empty. Alternate adapters remain fixture-only. OmniRoute `release/v3.8.56` moves protobufjs to 7.6.6 and audited clean as a lockfile, while the published latest tag remained v3.8.55. Installs of OmniRoute and FreeLLMAPI remain blocked on the outstanding controls and, for FreeLLMAPI, dependency remediation and usage terms. OpenCode remains unconfigured.
+- Project #5 and milestone #1 retain the existing issue inventory. Added #152 under #127 with links to #88 and #136. Moved #115 to In Progress. Recorded the Provider Settings defect under #146 and #152 and the scrolling defect under #129. Preserve the universal retrieval roadmap. Continue from Owner browser review, published OmniRoute remediation and isolation checks, and the remaining signed multi-provider dispatch and reporting work. No commit, push, merge or production deployment. Production remains v0.4.0. See `~/Downloads/Aegis_Browser_Provider_Integration_Report.md` and `~/Downloads/Aegis_v0.5.0_Project_Backlog.json`.
+
+## 2026-12-13 · Local signed provider activation
+
+- Signed reviewed-conversation dispatch now accepts up to three explicit provider/model choices. Gemini, Groq Cloud, OpenRouter, OmniRoute and FreeLLMAPI passed synthetic TLS fixtures. The gateway checks the exact reviewed credential revision, staged model, data classification, runtime gates and live Owner dispatch proof. Only quota rejection can advance to another explicitly authorized upstream. An uncertain request stops fallback. Specialty workflow contracts retain their existing scope.
+- The gateway ledger now records the connection, underlying upstream and shared quota group. A definitive quota rejection applies a persistent 60-second cooldown. Read-only reports attribute reservations, outcomes and known or unknown token counts. Rehearsal on a verified copy preserved the historical ledger summary. Owner schema remains 16. The vault and gateway user versions remain 0. Fresh integrity-checked backups share the timestamp `20261214T053816Z`.
+- Locally activated the backend, gateway and frontend after backup and rollback checks. All eleven private services are healthy, and the other eight container IDs were unchanged. Local entry returned HTTP 200. The seven-day gateway report had one historical reservation already present before activation. Rollback tags are `pre-signed-providers-20261214t054150z` for both backend and frontend and `pre-signed-gateway-20261214t054150z` for the prior gateway image. Production remains v0.4.0.
+- Provider Settings has a compact heading, aligned cards and one credential action per connection. Model and requested enablement editing moved into Connection Details. Pinned Playwright MCP verified the revised UI and empty credential dialog on the synthetic deployment at 1440 and 390 px. No stored credential was changed. Final targeted backend validation passed 166 tests. The preceding consolidated run had 2,250 passes and one Context fixture error, which the targeted retest resolved. Lint, TypeScript and both runtime image builds passed.
+- Live availability is zero for all five connections. Gemini alone has a stored credential and staged enablement. Verify the exact Gemini Cloud Project billing linkage, model eligibility and synthetic-only disclosure conditions before a minimal request. Groq and OpenRouter lack stored credentials. Their eligibility reviews can proceed independently of the gateways. Keep all runtime inference switches disabled until there is a reviewed eligible route.
+- OmniRoute's published latest release was mutable v3.8.55, with no v3.8.56 tag. FreeLLMAPI's disposable production lockfile audit reached zero with compatible updates plus exact Undici 6.29.1 and Zod 4.6.7 pins. The Zod major upgrade still needs source and runtime compatibility work, and usage and isolation review remain open. Both gateways remain uninstalled and OpenCode remains unconfigured.
+- Updated existing issues #90, #115, #139–#146 and #152 in Project #5 and milestone #1. Continue from direct-provider eligibility review and immutable gateway remediation. Preserve the Career retrieval roadmap and release controls. No commits, pushes or merges. See `~/Downloads/Aegis_Provider_Activation_Report.md`, the exported backlog and `~/Downloads/Aegis_Test_Evidence/`.

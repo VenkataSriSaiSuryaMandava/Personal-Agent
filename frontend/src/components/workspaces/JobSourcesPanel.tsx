@@ -1,14 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-  EMPLOYERS,
-  recognizeBoard,
-} from "@/lib/employer-directory";
 import "./JobSourcesPanel.css";
 import { createWorkflow } from "@/lib/workflows";
 import {
   getSourceDirectory,
+  ingestDiscoveredEmployers,
   createSource,
   updateSource,
   deleteSource,
@@ -59,11 +56,8 @@ export default function JobSourcesPanel({
   const [category, setCategory] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
-  const [company, setCompany] = useState("");
-  const [board, setBoard] = useState("");
-  const [sourceProvider, setSourceProvider] =
-    useState<Provider>("greenhouse");
-  const [fetchOnAdd, setFetchOnAdd] = useState(true);
+  const [configuredQuery, setConfiguredQuery] = useState("");
+  const [configuredPage, setConfiguredPage] = useState(0);
   const operation = useRef(false);
   const discoveryRequests = useRef(new Map<string, string>());
 
@@ -154,6 +148,17 @@ export default function JobSourcesPanel({
 
   const PAGE_SIZE = 12;
 
+  const configured = (data?.sources ?? []).filter(source =>
+    `${source.company} ${source.provider} ${source.board}`
+      .toLowerCase()
+      .includes(configuredQuery.trim().toLowerCase()),
+  );
+
+  const currentConfiguredPage = Math.min(
+    configuredPage,
+    Math.max(0, Math.ceil(configured.length / PAGE_SIZE) - 1),
+  );
+
   const filtered = entries.filter(entry => {
     const search = (
       entry.name + " " + displayCategory(entry.category)
@@ -171,8 +176,7 @@ export default function JobSourcesPanel({
         <div>
           <h2>Job Sources</h2>
           <p className="muted">
-            Manage employer boards, startup directories
-            and remote job marketplaces.
+            Manage discovered employers and browse the employment directory.
           </p>
         </div>
         <button
@@ -193,163 +197,52 @@ export default function JobSourcesPanel({
 
       {data && (
         <>
-          <details className="career-source-add">
-          <summary>Add a custom employer board</summary>
-
-          <form onSubmit={event => {
-            event.preventDefault();
-
-            void perform(async () => {
-              const recognized =
-                sourceProvider === "smartrecruiters" &&
-                /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(board.trim())
-                  ? { provider: sourceProvider, board: board.trim() }
-                  : recognizeBoard(board, sourceProvider);
-
-              if (
-                !data.available_providers.includes(recognized.provider) ||
-                Object.values(MARKETPLACES).includes(recognized.provider)
-              ) {
-                throw new Error("Provider unavailable.");
-              }
-
-              const created = await createSource({
-                provider: recognized.provider,
-                board: recognized.board,
-                company: company.trim(),
-                enabled: true,
-              });
-
-              setCompany("");
-              setBoard("");
-
-              if (!fetchOnAdd) {
-                return "Employer board added. Refresh to retrieve jobs.";
-              }
-
-              try {
-                const result = await refreshSource(created, false);
-
-                return result.result === "success"
-                  ? `Employer added. Retrieved ${result.count ?? 0} listings.`
-                  : `Employer added. Refresh result: ${result.result}`;
-              } catch {
-                return "Employer added. Initial refresh failed.";
-              }
-            });
-          }}>
-            <fieldset
-              disabled={busy}
-              className="career-fields discover-source-fields"
-            >
-              <label className="career-wide">
-                Employer presets
-                <select
-                  value=""
-                  onChange={event => {
-                    const employer = EMPLOYERS.find(
-                      item => item.company === event.target.value,
-                    );
-
-                    if (!employer) return;
-
-                    setCompany(employer.company);
-                    setBoard(employer.board);
-                    setSourceProvider(employer.provider);
-                  }}
-                >
-                  <option value="">Choose an employer</option>
-                  {EMPLOYERS.filter(employer =>
-                    data.available_providers.includes(employer.provider),
-                  ).map(employer => (
-                    <option
-                      key={employer.company}
-                      value={employer.company}
-                      disabled={data.sources.some(source =>
-                        source.provider === employer.provider &&
-                        source.board === employer.board
-                      )}
-                    >
-                      {employer.company} · {employer.provider}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label>
-                Provider
-                <select
-                  value={sourceProvider}
-                  onChange={event => setSourceProvider(
-                    event.target.value as Provider,
-                  )}
-                >
-                  {data.available_providers.filter(provider =>
-                    !Object.values(MARKETPLACES).includes(provider),
-                  ).map(provider => (
-                    <option key={provider} value={provider}>
-                      {provider}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label>
-                Company name
-                <input
-                  required
-                  maxLength={160}
-                  value={company}
-                  onChange={event => setCompany(event.target.value)}
-                />
-              </label>
-
-              <label>
-                Board identifier or supported career URL
-                <input
-                  required
-                  maxLength={2000}
-                  value={board}
-                  placeholder="company-name or supported board URL"
-                  onChange={event => setBoard(event.target.value)}
-                />
-              </label>
-
-              <label className="career-wide discover-fetch-option">
-                <input
-                  type="checkbox"
-                  checked={fetchOnAdd}
-                  onChange={event => setFetchOnAdd(event.target.checked)}
-                />
-                <span>Fetch public jobs immediately after adding</span>
-              </label>
-
-              <div className="career-wide fw-actions">
-                <button
-                  type="submit"
-                  className="secondary-button fw-primary"
-                  disabled={
-                    data.sources.length >= 100 ||
-                    !company.trim() ||
-                    !board.trim()
-                  }
-                >
-                  {fetchOnAdd ? "Add and fetch jobs" : "Add employer board"}
-                </button>
-              </div>
-            </fieldset>
-          </form>
-
-          </details>
-
           <h3>Configured sources ({data.sources.length})</h3>
+
+          {data.marketplace_access && (
+            <div className="fw-actions">
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy}
+                onClick={() => {
+                  if (!window.confirm(
+                    "Register initial employer candidates and retrieve jobs from up to five enabled boards?",
+                  )) return;
+
+                  void perform(async () => {
+                    const result = await ingestDiscoveredEmployers();
+
+                    return `${result.new_sources} new sources · ${result.sources_attempted} retrieval attempts · ${result.retrieved_listing_count} listings retrieved`;
+                  });
+                }}
+              >
+                Sync initial employer candidates
+              </button>
+            </div>
+          )}
+
+          <div className="job-source-filters">
+            <input
+              aria-label="Search configured employers"
+              placeholder="Find a configured company"
+              value={configuredQuery}
+              onChange={event => {
+                setConfiguredQuery(event.target.value);
+                setConfiguredPage(0);
+              }}
+            />
+          </div>
 
           {!data.sources.length && (
             <p className="muted">No sources configured yet.</p>
           )}
 
           <div className="job-sources-list">
-            {data.sources.map(source => (
+            {configured.slice(
+              currentConfiguredPage * PAGE_SIZE,
+              (currentConfiguredPage + 1) * PAGE_SIZE,
+            ).map(source => (
               <article
                 key={source.id}
                 className="job-source-row"
@@ -463,6 +356,28 @@ export default function JobSourcesPanel({
                 </div>
               </article>
             ))}
+          </div>
+
+          <div className="career-pagination">
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy || currentConfiguredPage === 0}
+              onClick={() => setConfiguredPage(currentConfiguredPage - 1)}
+            >
+              Previous
+            </button>
+            <span className="muted">
+              {configured.length} matching companies · Page {currentConfiguredPage + 1} of {Math.max(1, Math.ceil(configured.length / PAGE_SIZE))}
+            </span>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={busy || (currentConfiguredPage + 1) * PAGE_SIZE >= configured.length}
+              onClick={() => setConfiguredPage(currentConfiguredPage + 1)}
+            >
+              Next
+            </button>
           </div>
 
           <h3>Employment directory</h3>
