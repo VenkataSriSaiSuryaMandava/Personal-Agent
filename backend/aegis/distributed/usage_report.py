@@ -23,6 +23,7 @@ STATUSES = (
     "completed",
     "denied",
     "uncertain",
+    "quota_declined",
 )
 
 TOKEN_FIELDS = (
@@ -62,6 +63,8 @@ def summarize(path=LEDGER_PATH, *, days=7, now=None):
     }
 
     models = {}
+    providers = {}
+    upstreams = {}
 
     try:
         with closing(sqlite3.connect(
@@ -74,11 +77,16 @@ def summarize(path=LEDGER_PATH, *, days=7, now=None):
             db.execute("PRAGMA query_only = ON")
             db.execute("BEGIN")
 
-            rows = db.execute("""
-                SELECT model, status,
+            has_routes = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='dispatch_routes'"
+            ).fetchone()
+            route_columns = "r.provider, r.upstream" if has_routes else "NULL AS provider, NULL AS upstream"
+            route_join = "LEFT JOIN dispatch_routes AS r ON r.nonce = d.nonce" if has_routes else ""
+            rows = db.execute(f"""
+                SELECT {route_columns}, model, status,
                        input_tokens, output_tokens,
                        total_tokens
-                FROM dispatch_usage
+                FROM dispatch_usage AS d {route_join}
                 WHERE created_at > ?
                   AND created_at <= ?
             """, (start, now))
@@ -98,6 +106,19 @@ def summarize(path=LEDGER_PATH, *, days=7, now=None):
                     )
 
                 counts[status] += 1
+                for breakdown, identifier in ((providers, row["provider"]), (upstreams, row["upstream"])):
+                    bucket = breakdown.setdefault(identifier or "unattributed", {
+                        "outcomes": dict.fromkeys(STATUSES, 0),
+                        "reported_tokens": {field: {"known_total": 0, "unknown_requests": 0}
+                                            for field in TOKEN_FIELDS},
+                    })
+                    bucket["outcomes"][status] += 1
+                    for field in TOKEN_FIELDS:
+                        value = row[field]
+                        if value is None:
+                            bucket["reported_tokens"][field]["unknown_requests"] += 1
+                        elif type(value) is int and value >= 0:
+                            bucket["reported_tokens"][field]["known_total"] += value
 
                 if model not in models:
                     models[model] = {
@@ -149,6 +170,8 @@ def summarize(path=LEDGER_PATH, *, days=7, now=None):
         "outcomes": counts,
         "reported_tokens": tokens,
         "models": models,
+        "providers": providers,
+        "upstreams": upstreams,
         "quota": {
             "minute_reserved": minute,
             "minute_limit": 3,

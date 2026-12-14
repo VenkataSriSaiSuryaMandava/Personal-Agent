@@ -49,7 +49,7 @@ class SettingsResponse(BaseModel):
 
 class ProviderStatus(BaseModel):
 
-    provider: Literal["gemini", "groq"]
+    provider: Literal["gemini", "groq", "openrouter", "omniroute", "freellmapi"]
 
     configured: bool
     implemented: bool
@@ -61,6 +61,7 @@ class ProviderStatus(BaseModel):
         "not_configured",
         "not_implemented",
         "invalid_configuration",
+        "runtime_disabled",
     ]
 
     live_verified: bool = False

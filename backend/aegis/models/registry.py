@@ -54,6 +54,15 @@ PROVIDERS = MappingProxyType({
         model_env=None,
         default_model=None,
     ),
+    "openrouter": ProviderDefinition(
+        "openrouter", "OpenRouter", False, (), "OPENROUTER_API_KEY", None, None,
+    ),
+    "omniroute": ProviderDefinition(
+        "omniroute", "OmniRoute", False, (), "OMNIROUTE_API_KEY", None, None,
+    ),
+    "freellmapi": ProviderDefinition(
+        "freellmapi", "FreeLLMAPI", False, (), "FREELLMAPI_API_KEY", None, None,
+    ),
 })
 
 ProviderFactory = Callable[..., ModelProvider]

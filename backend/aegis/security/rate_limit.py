@@ -18,10 +18,16 @@ class UsageStorageUnavailable(Exception):
     pass
 
 
-def reserve_usage(connection, now):
-    """Reserve existing Gemini quota inside a caller-owned write transaction."""
+def reserve_usage(connection, now, *, quota_group="gemini", per_minute=3, per_day=30):
+    """Reserve a reviewed upstream quota inside a caller-owned write transaction."""
     if not connection.in_transaction:
         raise UsageStorageUnavailable("Usage transaction required")
+    if (
+        not isinstance(quota_group, str) or not quota_group or len(quota_group) > 128
+        or type(per_minute) is not int or type(per_day) is not int
+        or not 0 < per_minute <= per_day
+    ):
+        raise UsageStorageUnavailable("Invalid upstream quota policy")
     minute_start = now - 60
     day_start = now - 86400
     connection.execute(
@@ -38,7 +44,7 @@ def reserve_usage(connection, now):
         FROM api_usage
         WHERE provider = ?
         """,
-        ("gemini",),
+        (quota_group,),
     ).fetchone()[0]
 
     minute_count = connection.execute(
@@ -48,15 +54,15 @@ def reserve_usage(connection, now):
         WHERE provider = ?
         AND created_at > ?
         """,
-        ("gemini", minute_start),
+        (quota_group, minute_start),
     ).fetchone()[0]
 
-    if minute_count >= 3:
+    if minute_count >= per_minute:
         raise RateLimitExceeded(
             "Per-minute limit reached"
         )
 
-    if daily_count >= 30:
+    if daily_count >= per_day:
         raise RateLimitExceeded(
             "Daily limit reached"
         )
@@ -69,7 +75,7 @@ def reserve_usage(connection, now):
         )
         VALUES (?, ?)
         """,
-        ("gemini", now),
+        (quota_group, now),
     )
 
 

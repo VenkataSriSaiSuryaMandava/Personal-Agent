@@ -1,4 +1,4 @@
-"""Independent TLS service using the existing Gemini provider and outbound policy."""
+"""Independent TLS service using signed provider routes and outbound policy."""
 import json
 import os
 import ssl
@@ -14,12 +14,16 @@ from aegis.models.gemini import (
     InvalidStructuredResponse,
 )
 from aegis.policy import DataClass
-from aegis.security.gateway import ProviderTimedOut
+from aegis.security.gateway import ProviderQuotaExceeded, ProviderTimedOut
 from aegis.distributed.dynamic_inference import MAX_ENVELOPE
-from aegis.models.registry import create_provider
+from aegis.models.gemini import GeminiProvider
+from aegis.models import openai_compatible
+from aegis.security.prompts import TRUSTED_PROMPTS
 from aegis.security.gateway import GatewayContext, GatewayDenied, OutboundGateway, ProviderUnavailable
 from aegis.security.runtime_policy import ai_enabled
 from aegis.security.rate_limit import RateLimitExceeded, UsageStorageUnavailable
+from aegis.distributed import provider_vault
+import sqlite3
 
 
 def require_enabled():
@@ -29,9 +33,11 @@ def require_enabled():
             or os.getenv('AEGIS_EMERGENCY_STOP','0') != '0'
             or not Path('/rpc-control/enabled').is_file()):
         raise GatewayDenied('Inference service disabled')
+    if not openai_compatible.APPROVED_ROUTES:
+        raise GatewayDenied("No verified free-only route")
 
 
-def handler(guard, enabled=require_enabled, provider_factory=create_provider):
+def handler(guard, enabled=require_enabled, provider_factory=None):
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
             super().setup()
@@ -53,6 +59,8 @@ def handler(guard, enabled=require_enabled, provider_factory=create_provider):
             self.reply(200, {'status':'alive'}) if self.path == '/health' else self.reply(404, {'error':'not_found'})
 
         def do_POST(self):
+            if self.path == provider_vault.PATH:
+                return self.manage_provider_credentials()
             try:
                 enabled()
                 dynamic = self.path == PATH + "/reviewed"
@@ -77,7 +85,26 @@ def handler(guard, enabled=require_enabled, provider_factory=create_provider):
                     prompt, model = guard.verify(envelope)
 
                 enabled()
-                provider = provider_factory(requested_model=model)
+                route = None
+                if provider_factory is None:
+                    classification = (
+                        DataClass(claims["classification"]) if dynamic
+                        else TRUSTED_PROMPTS[prompt].classification
+                    )
+                    if dynamic and claims["purpose"] == "public_job_search_v1":
+                        raise GatewayDenied("Grounded search lacks a free-only approval")
+                    selected_provider = claims.get("provider", "gemini") if dynamic else "gemini"
+                    route = openai_compatible.reviewed_route(selected_provider, model, classification)
+                    vault = provider_vault.configured_vault()
+                    revision, credential = vault.dispatch_credential(route.provider, model)
+                    if route.credential_revision != revision:
+                        raise GatewayDenied("Credential revision lacks a free-only review")
+                    if route.provider == "gemini":
+                        provider = GeminiProvider(api_key=credential, model=model)
+                    else:
+                        provider = openai_compatible.OpenAICompatibleProvider(route, credential)
+                else:
+                    provider = provider_factory(requested_model=model)
                 reserved = False
 
                 def before_request():
@@ -87,7 +114,14 @@ def handler(guard, enabled=require_enabled, provider_factory=create_provider):
                         raise GatewayDenied("Duplicate reservation")
 
                     enabled()
-                    guard.reserve(envelope["claims"])
+                    if route is None:
+                        guard.reserve(envelope["claims"])
+                    else:
+                        guard.reserve(
+                            envelope["claims"], quota_group=route.quota_group,
+                            per_minute=route.per_minute, per_day=route.per_day,
+                            provider=route.provider, upstream=route.upstream,
+                        )
                     reserved = True
 
                 def before_send():
@@ -95,13 +129,20 @@ def handler(guard, enabled=require_enabled, provider_factory=create_provider):
                     enabled()
                     if time.time() >= envelope['claims']['expires']:
                         raise GatewayDenied('Inference authorization expired')
+                    if route is not None:
+                        vault.dispatch_credential(route.provider, model, expected_revision=revision)
 
-                provider.before_send = before_send
-                gateway = OutboundGateway(provider, GatewayContext(cloud_enabled=True,scoped_grant=True), before_request=before_request)
+                alternate = route is not None and route.provider != "gemini"
+                if not alternate:
+                    provider.before_send = before_send
+                    gateway = OutboundGateway(provider, GatewayContext(cloud_enabled=True,scoped_grant=True), before_request=before_request)
                 started = time.monotonic()
                 status = "uncertain"
                 try:
-                    if not dynamic:
+                    if alternate:
+                        before_request()
+                        message = provider.complete(prompt, classification=classification, before_send=before_send)
+                    elif not dynamic:
                         message = gateway.complete(prompt)
 
                     elif claims["purpose"] == "reviewed_conversation":
@@ -126,6 +167,27 @@ def handler(guard, enabled=require_enabled, provider_factory=create_provider):
 
                         message = response.text
 
+                    elif claims["purpose"] == "public_job_extraction_v1":
+                        from aegis.services.ai_job_extraction import (
+                            RESPONSE_SCHEMA,
+                            INSTRUCTIONS,
+                        )
+
+                        response = gateway.complete_public_job(
+                            prompt,
+                            RESPONSE_SCHEMA,
+                            INSTRUCTIONS,
+                            retry_503=False,
+                        )
+
+                        message = response.text
+
+                    elif claims["purpose"] == "public_job_search_v1":
+                        response = gateway.complete_grounded_search(
+                            prompt,
+                        )
+                        message = response.text
+
                     elif claims["purpose"] == "candidate_match_v1":
                         response = gateway.complete_dispatched_candidate(
                             prompt,
@@ -140,6 +202,9 @@ def handler(guard, enabled=require_enabled, provider_factory=create_provider):
                         )
 
                     status = "completed"
+                except ProviderQuotaExceeded:
+                    status = "quota_declined"
+                    raise
                 except GatewayDenied:
                     status = "denied"
                     raise
@@ -156,15 +221,39 @@ def handler(guard, enabled=require_enabled, provider_factory=create_provider):
 
                 if dynamic:
                     result["usage"] = provider.usage
+                    if "provider" in claims:
+                        result["provider"] = claims["provider"]
             except (GatewayDenied,ValueError,TypeError,KeyError,AttributeError,RecursionError):
                 return self.reply(403, {'error':'denied'})
-            except RateLimitExceeded:
+            except (RateLimitExceeded, ProviderQuotaExceeded):
                 return self.reply(429, {'error':'rate_limit'})
             except ProviderTimedOut:
                 return self.reply(504, {'error':'timeout'})
             except (ProviderUnavailable,UsageStorageUnavailable,OSError,InvalidStructuredResponse):
                 return self.reply(503, {'error':'unavailable'})
             self.reply(200,result)
+
+        def manage_provider_credentials(self):
+            try:
+                if (
+                    self.headers.get("Transfer-Encoding")
+                    or len(self.headers.get_all("Content-Length", [])) != 1
+                    or self.headers.get_content_type() != "application/json"
+                ):
+                    raise ValueError()
+                length = int(self.headers["Content-Length"])
+                if not 0 < length <= 16384:
+                    raise ValueError()
+                envelope = json.loads(self.rfile.read(length), object_pairs_hook=unique_fields)
+                result = provider_vault.manage(
+                    guard, envelope, provider_vault.configured_vault,
+                    os.getenv("GEMINI_API_KEY", ""),
+                )
+            except (GatewayDenied, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                return self.reply(403, {"error": "denied"})
+            except (ProviderUnavailable, OSError, sqlite3.Error, ImportError):
+                return self.reply(503, {"error": "unavailable"})
+            self.reply(200, result)
     return Handler
 
 

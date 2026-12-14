@@ -18,6 +18,7 @@ MAX_REVISION = 9007199254740991
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
 MAX_RESUME_VERSIONS = 20
 MAX_EXTRACTED_TEXT = 100000
+MAX_TARGET_ROLES = 30
 
 MediaType = Literal[
     "application/pdf",
@@ -127,7 +128,7 @@ class CareerProfile(BaseModel):
     project_records: list[ProfileProject] = Field(default_factory=list, max_length=30)
 
     target_roles: list[ShortText] = Field(
-        default_factory=list, max_length=30
+        default_factory=list, max_length=MAX_TARGET_ROLES
     )
 
     target_locations: list[ShortText] = Field(

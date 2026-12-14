@@ -1001,15 +1001,16 @@ body:has(.career-standalone[data-theme="light"])
   }
 }
 
-/* Career uses its surrounding content scroll and a dedicated detail view on small screens. */
+/* Desktop keeps results and details within separate scroll areas. */
 .career-standalone .career-discovery-split {
-  height: auto;
+  height: clamp(460px, calc(100dvh - 300px), 920px);
   grid-template-columns: minmax(285px, 34%) minmax(0, 1fr);
-  overflow: visible;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
 }
 .career-standalone .career-result-pane,
 .career-standalone .career-detail-pane {
-  overflow: visible;
+  overflow-y: auto;
   max-height: none;
 }
 .career-discover-controls {
@@ -1042,7 +1043,15 @@ body:has(.career-standalone[data-theme="light"])
 .career-description-section ul { padding-inline-start: 1.3rem; display: grid; gap: .4rem; }
 .career-description-section section { margin-bottom: 1.4rem; }
 @media (max-width: 900px) {
-  .career-standalone .career-discovery-split { grid-template-columns: minmax(0, 1fr); grid-template-areas: "results"; }
+  .career-standalone .career-discovery-split {
+    height: auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas: "results";
+    overflow: visible;
+  }
+  .career-standalone .career-result-pane,
+  .career-standalone .career-detail-pane { overflow: visible; }
   .career-standalone .discover-panel[data-detail-open="true"] .career-discovery-split { grid-template-areas: "detail"; }
   .discover-panel[data-detail-open="true"] .career-result-pane,
   .discover-panel[data-detail-open="false"] .career-detail-pane { display: none; }

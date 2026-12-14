@@ -62,7 +62,8 @@ def harness(authenticated_environment, monkeypatch):
     fetches = []
     options = {"mode": "success"}
 
-    def retrieve(url, *, check_permission):
+    def retrieve(url, *, check_permission, allow_evidence=False):
+        assert type(allow_evidence) is bool
         check_permission()
         fetches.append(url)
         return dict(current)

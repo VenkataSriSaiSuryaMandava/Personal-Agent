@@ -148,7 +148,7 @@ class CompanySummaryResult(StrictContract):
     other_department_listings: int = Field(ge=0)
     last_success_at: int | None
     last_attempt_at: int | None
-    last_result: str
+    last_result: str | None
     stale: bool
     unverified_fields: list[str] = Field(max_length=20)
     limitations: list[str] = Field(max_length=20)

@@ -58,10 +58,14 @@ export function rejectRequest(request: Request) {
 
     expectedOrigin = configured;
   } else {
-    if (
-      host !== "127.0.0.1:3000" &&
-      host !== "localhost:3000"
-    ) {
+    const configured = process.env.AEGIS_LOCAL_ORIGIN;
+    let localHosts = ["127.0.0.1:3000", "localhost:3000"];
+    if (configured !== undefined) {
+      const loopback = /^http:\/\/((?:127\.0\.0\.1|localhost):([1-9]\d{0,4}))$/.exec(configured);
+      localHosts = loopback && Number(loopback[2]) <= 65535 ? [loopback[1]] : [];
+    }
+
+    if (!host || !localHosts.includes(host)) {
       return NextResponse.json(
         { detail: "Invalid host" },
         { status: 403 }

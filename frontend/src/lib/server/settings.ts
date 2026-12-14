@@ -21,6 +21,7 @@ type Operation =
   | "update"
   | "reset"
   | "providers"
+  | "providerCredentials"
   | "audit"
   | "storage";
 
@@ -29,6 +30,7 @@ const OPERATIONS = {
   update: { method: "PATCH", suffix: "" },
   reset: { method: "POST", suffix: "/reset" },
   providers: { method: "GET", suffix: "/providers" },
+  providerCredentials: { method: "POST", suffix: "/provider-credentials" },
   audit: { method: "GET", suffix: "/audit" },
   storage: { method: "GET", suffix: "/storage" },
 } as const;
@@ -180,6 +182,7 @@ export async function settingsGateway(
         413: "Request too large",
         415: "Unsupported content type",
         422: "Invalid or unsupported settings",
+        429: "Owner authentication limit reached",
         503: "Settings unavailable",
       };
 

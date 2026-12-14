@@ -151,6 +151,25 @@ def matching_import_rows(connection, user_id, target):
     from aegis.services.job_adapters import safe_link
 
     amazon_id = amazon_posting_id(target.original_url)
+
+    import json
+
+    def encoded_identity(url):
+        identity = recognized_identity(url)
+
+        return (
+            json.dumps(identity, separators=(",", ":"))
+            if identity is not None
+            else None
+        )
+
+    connection.create_function(
+        "aegis_import_identity",
+        1,
+        encoded_identity,
+        deterministic=True,
+    )
+
     rows = connection.execute("""
         SELECT
             j.id, j.external_id, j.posting_url,
@@ -195,6 +214,7 @@ def matching_import_rows(connection, user_id, target):
                 OR (
                     s.provider = 'manual'
                     AND ? IS NOT NULL
+                    AND aegis_import_identity(j.posting_url) = ?
                 )
                 OR (
                     s.provider = ?
@@ -222,6 +242,7 @@ def matching_import_rows(connection, user_id, target):
         amazon_id,
         amazon_id,
         target.provider,
+        encoded_identity(target.original_url),
         target.provider,
         target.board,
         target.external_id,
@@ -345,6 +366,47 @@ def resolve_cached_job(user_id, value, path):
     }
 
 
+def retrieve_limited_posting(
+    user_id,
+    target,
+    path,
+    cached,
+    check_permission,
+    previous,
+    *,
+    capture_public=None,
+):
+    """Try one exact public posting when board size prevents retrieval.
+
+    Do not bypass cooldowns, disabled sources, permission failures,
+    authentication requirements or provider access restrictions.
+    """
+    if (
+        not target.supported
+        or previous.get("result") != "manual_required"
+        or previous.get("reason") != "retrieval_limited"
+    ):
+        return previous
+
+    from aegis.services.web_job_import import retrieve_web_job
+
+    check_permission()
+
+    return retrieve_web_job(
+        user_id,
+        target,
+        path,
+        cached,
+        check_permission,
+        capture_public=capture_public,
+        expected_identity=(
+            target.provider,
+            target.board,
+            target.external_id,
+        ),
+    )
+
+
 def retrieve_import_job(
     user_id,
     value,
@@ -355,7 +417,8 @@ def retrieve_import_job(
 ):
     """Resolve a job through the existing trusted refresh service.
 
-    Never fetch the submitted URL directly.
+    Use trusted provider retrieval first. For oversized boards,
+    allow one security-reviewed exact public posting retrieval.
     Never silently create or enable a recurring source.
     """
     import os
@@ -424,8 +487,14 @@ def retrieve_import_job(
     )
 
     if source is None:
-        return retrieve_single_posting(
+        previous = retrieve_single_posting(
             user_id, target, path, cached, check_permission,
+        )
+
+        return retrieve_limited_posting(
+            user_id, target, path, cached,
+            check_permission, previous,
+            capture_public=capture_public,
         )
 
     if not source["enabled"]:
@@ -457,8 +526,11 @@ def retrieve_import_job(
         }
 
     if outcome["result"] == "limited":
-        return fallback(
-            "retrieval_limited", outcome["result"],
+        return retrieve_limited_posting(
+            user_id, target, path, cached,
+            check_permission,
+            fallback("retrieval_limited", outcome["result"]),
+            capture_public=capture_public,
         )
 
     if outcome["result"] == "failed":

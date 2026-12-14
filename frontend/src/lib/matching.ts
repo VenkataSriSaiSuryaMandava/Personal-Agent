@@ -45,6 +45,7 @@ export type JobIntelligenceResult = {
   };
 
   resume_alignment?: {
+    score?: number | null;
     groups: Record<"required" | "preferred" | "unspecified", {
       identified: number;
       mentioned: number;

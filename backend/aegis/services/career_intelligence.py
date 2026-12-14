@@ -5,7 +5,10 @@ from hashlib import sha256
 from aegis.schemas.matching import MatchProvenance
 from aegis.schemas.career import CareerProfile
 from aegis.schemas.discovery import JobListing
-from aegis.services.job_matching import match_job
+from aegis.distributed.career_host import (
+    CareerUnavailable,
+    match_career,
+)
 from aegis.services.company_intelligence import (
     get_company_intelligence,
     listing_indicators,
@@ -13,6 +16,49 @@ from aegis.services.company_intelligence import (
 from aegis.storage import career, discovery
 from aegis.storage.provider_throttle import PROVIDER_INTERVALS
 from aegis.storage.database import DATABASE_PATH, connect
+
+
+def verify_assessment_inputs(
+    user_id,
+    identifier,
+    job,
+    snapshot,
+    resume,
+    path,
+):
+    current_job = discovery.get_job(
+        user_id, identifier, path,
+    )
+
+    current_profile = career.get_profile(
+        user_id, path,
+    )
+
+    if current_job != job or current_profile != snapshot:
+        raise CareerUnavailable(
+            "Assessment inputs changed; refresh and retry"
+        )
+
+    with connect(path) as connection:
+        current_resume = connection.execute("""
+            SELECT id, title, revision, extracted_text
+            FROM resume_versions
+            WHERE user_id = ?
+                AND is_active = 1
+        """, (user_id,)).fetchone()
+
+    previous = tuple(resume) if resume is not None else None
+
+    current = (
+        tuple(current_resume)
+        if current_resume is not None
+        else None
+    )
+
+    if current != previous:
+        raise CareerUnavailable(
+            "Assessment inputs changed; refresh and retry"
+        )
 
 
 def analyze_job(
@@ -50,7 +96,7 @@ def analyze_job(
     else:
         assessed_listing = listing
 
-    result = match_job(
+    result = match_career(
         profile,
         assessed_listing,
         resume_text=(
@@ -62,7 +108,7 @@ def analyze_job(
     if resume and resume["extracted_text"].strip() and listing.description.strip():
         # Use the same local vocabulary, but never count profile-only claims
         # or interpret a resume mention as an independently verified skill.
-        resume_result = match_job(
+        resume_result = match_career(
             CareerProfile(), assessed_listing,
             resume_text=resume["extracted_text"], resume_only=True,
         )
@@ -78,6 +124,16 @@ def analyze_job(
             "groups": groups,
             "review_items": resume_result.review_items,
         }
+        # Estimate keyword alignment against explicit required and preferred
+        # skills. Unknown importance and eligibility never enter the estimate.
+        required = groups["required"]
+        preferred = groups["preferred"]
+        identified = required["identified"] + preferred["identified"]
+        possible = 2 * required["identified"] + preferred["identified"]
+        matched = 2 * required["mentioned"] + preferred["mentioned"]
+        resume_alignment["score"] = (
+            round(100 * matched / possible) if identified >= 3 else None
+        )
 
     provenance = MatchProvenance(
         listing_id=identifier,
@@ -112,6 +168,15 @@ def analyze_job(
             job["source_id"],
             path,
         )
+    )
+
+    verify_assessment_inputs(
+        user_id,
+        identifier,
+        job,
+        snapshot,
+        resume,
+        path,
     )
 
     return {

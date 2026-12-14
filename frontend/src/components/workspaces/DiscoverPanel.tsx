@@ -18,6 +18,7 @@ import {
 import {
   listSources,
   discoverFromResume,
+  matchIndexedJobs,
   refreshSource,
   listJobs,
   getJob,
@@ -47,6 +48,7 @@ import {
   type RecommendationPreferences,
 } from "@/lib/recommendation-ranking";
 import JobImportPanel from "./JobImportPanel";
+import LiveDiscoveryPanel from "./LiveDiscoveryPanel";
 import ManualJobManager from "./ManualJobManager";
 
 import "./DiscoverPanel.css";
@@ -170,7 +172,8 @@ export default function DiscoverPanel({
         recommendationPreferences,
       )
     : feedbackFilteredJobs;
-  const [detailTab, setDetailTab] = useState<"Overview" | "Compatibility">("Overview");
+  const resumeScores = new Map(resumeRun?.jobs.map(job => [job.id, job.resume_match.score]));
+  const [detailTab, setDetailTab] = useState<"Overview" | "Compatibility" | "Company">("Overview");
   const [selected, setSelected] = useState<JobDetail | null>(null);
   const [publicAnalysis, setPublicAnalysis] = useState<{ id: string; attempt: PublicAnalysisAttempt } | null>(null);
 
@@ -580,9 +583,16 @@ export default function DiscoverPanel({
     setFeedbackJob("");
   }
 
-  async function findResumeJobs() {
-    setProgress("Checking available boards and matching your resume…");
-    const result = await discoverFromResume();
+  async function findResumeJobs(indexed = false, offset = 0) {
+    setProgress(
+      indexed
+        ? "Matching your resume against indexed opportunities..."
+        : "Checking available boards and matching your resume...",
+    );
+
+    const result = indexed
+      ? await matchIndexedJobs(offset)
+      : await discoverFromResume();
     if (!mounted.current) return;
 
     if (result.status !== "complete") {
@@ -772,22 +782,22 @@ export default function DiscoverPanel({
           {!publicMode && (
             <button
               type="button"
-              className="secondary-button"
+              className="secondary-button fw-primary"
               disabled={busy}
-              onClick={() => void perform(findResumeJobs)}
+              onClick={() => void perform(() => findResumeJobs(true))}
             >
               Find jobs from my resume
             </button>
           )}
           <button
             type="button"
-            className="secondary-button fw-primary"
+            className="secondary-button"
             disabled={busy}
             aria-expanded={showImport}
             aria-controls="career-job-import"
             onClick={() => setShowImport(value => !value)}
           >
-            {showImport ? "Close import" : "+ Add job URL"}
+            {showImport ? "Close import" : "Import job URL"}
           </button>
 
           <button
@@ -801,6 +811,20 @@ export default function DiscoverPanel({
           </button>
         </div>
       </div>
+
+      {!publicMode && (
+        <>
+          <LiveDiscoveryPanel
+            disabled={busy}
+            runOperation={perform}
+            onIndexed={async () => {
+              await reload();
+              await findResumeJobs(true, 0);
+            }}
+          />
+
+        </>
+      )}
 
       <dialog
         ref={importDialog}
@@ -889,6 +913,10 @@ export default function DiscoverPanel({
           </strong>
         </div>
       </div>
+      {!publicMode && <button type="button" className="secondary-button" disabled={busy}
+        onClick={() => void perform(() => findResumeJobs())}>
+        Refresh boards and match
+      </button>}
 
       </details>
 
@@ -1010,7 +1038,7 @@ export default function DiscoverPanel({
           )}
 
           <nav className="fw-actions career-discover-tabs" aria-label="Job detail sections">
-            {(["Overview", "Compatibility"] as const).map(tab => (
+            {(["Overview", "Compatibility", "Company"] as const).map(tab => (
               <button key={tab} type="button" className="secondary-button" aria-pressed={detailTab === tab}
                 onClick={() => setDetailTab(tab)}>{tab}</button>
             ))}
@@ -1018,8 +1046,11 @@ export default function DiscoverPanel({
           <div hidden={detailTab !== "Overview"}>
             <PublicJobEvidence job={selected} attempt={publicAnalysis?.id === selected.id ? publicAnalysis.attempt : undefined}/>
           </div>
+          <div hidden={detailTab === "Overview"}>
+            <JobIntelligence key={selected.id} job={selected} disabled={busy}
+              section={detailTab === "Company" ? "Company" : "Compatibility"}/>
+          </div>
           <div hidden={detailTab !== "Compatibility"}>
-            <JobIntelligence key={selected.id} job={selected} disabled={busy}/>
             {!publicMode && <CandidateReview key={selected.id} jobId={selected.id} disabled={busy}/> }
           </div>
 
@@ -1523,9 +1554,29 @@ export default function DiscoverPanel({
         <div className="notice">
           <p role="status">
             {resumeRun.jobs.length} matches shown · {resumeRun.evaluated} evaluated
-            {resumeRun.candidate_limit_reached ? " · Most recent 100 candidates" : ""}
-            {resumeRun.jobs.length === 0 ? " · No fresh opportunities matched." : ""}
+            {resumeRun.candidate_limit_reached ? " · Additional candidate pages available" : ""}
+            {resumeRun.jobs.length === 0 ? " · No opportunities matched this candidate page." : ""}
           </p>
+          {resumeRun.external_refresh_requested === false && (
+            <p className="muted">
+              Indexed results may include stale postings.
+              Ranking applies to the evaluated candidate page.
+            </p>
+          )}
+
+          {resumeRun.external_refresh_requested === false &&
+            typeof resumeRun.next_offset === "number" && (
+              <button
+                type="button"
+                className="secondary-button"
+                disabled={busy}
+                onClick={() => void perform(() =>
+                  findResumeJobs(true, resumeRun.next_offset ?? 0)
+                )}
+              >
+                Evaluate next candidate page
+              </button>
+            )}
           <p>Role searches: {resumeRun.roles.join(", ")}</p>
           {resumeRun.skills.length > 0 && (
             <p>Recognized resume skills: {resumeRun.skills.join(", ")}</p>
@@ -1845,6 +1896,12 @@ export default function DiscoverPanel({
             <strong>{job.title}</strong>
             <span>{job.company}</span>
             <span className="muted discover-location"><MapPin size={14}/>{job.location || "Location unavailable"}</span>
+            {recommendations[job.id]?.score != null && (
+              <small>{recommendations[job.id].score}% Overall Match</small>
+            )}
+            {resumeScores.get(job.id) != null && (
+              <small>{resumeScores.get(job.id)}% Indexed Resume Match</small>
+            )}
             {job.application_id && <small>Saved to Applications</small>}
           </button>
         ))}

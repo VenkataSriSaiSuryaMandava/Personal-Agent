@@ -17,6 +17,12 @@ from aegis.storage.database import (
 )
 
 
+from aegis.services.discovery_capacity import (
+    source_limit,
+    cache_limit,
+)
+
+
 class SourceNotFound(Exception):
     pass
 
@@ -117,7 +123,7 @@ def create_source(
                     last_attempt_at = NULL, last_result = 'never'
                 WHERE user_id = ? AND id = ?
             """, (source.company, int(source.enabled), now, user_id, identifier))
-        elif count >= MAX_SOURCES:
+        elif count >= source_limit(user_id):
             raise SourceConflict("Source limit reached")
         else:
             c.execute("""
@@ -162,7 +168,7 @@ def initialize_catalog_sources(user_id, entries, path=DATABASE_PATH):
         known = {(row["provider"], row["board"]) for row in existing}
         for source in sources:
             key = (source.provider, source.board)
-            if key in known or len(known) >= MAX_SOURCES:
+            if key in known or len(known) >= source_limit(user_id):
                 continue
             c.execute("""
                 INSERT INTO job_sources (
@@ -500,7 +506,7 @@ def cache_snapshot(
 
         size = listing_storage_bytes(c, user_id)
 
-        if size > MAX_CACHE_BYTES:
+        if size > cache_limit(user_id):
             raise CacheLimitReached()
 
         c.execute("""

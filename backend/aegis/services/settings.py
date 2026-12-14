@@ -165,7 +165,7 @@ class SettingsService:
                         configured=False,
                         implemented=identifier == "gemini",
                         model=None,
-                        status="not_configured",
+                        status="runtime_disabled" if identifier == "gemini" else "not_implemented",
                         live_verified=False,
                     )
                     if not ai_enabled()

@@ -113,6 +113,11 @@
   margin: 5px 0;
 }
 
+.ji-panel [data-match-status="matched"] { border-inline-start: 3px solid #369b62; }
+.ji-panel [data-match-status="unknown"] { border-inline-start: 3px solid #b88935; }
+.ji-panel [data-match-status="mismatch"] { border-inline-start: 3px solid #ce5c59; }
+.ji-panel li[data-match-status] { padding-inline-start: 8px; }
+
 @media (max-width: 600px) {
   .ji-panel {
     padding: 10px;

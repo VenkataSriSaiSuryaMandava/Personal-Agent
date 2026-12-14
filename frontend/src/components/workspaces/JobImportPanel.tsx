@@ -45,6 +45,8 @@ const REASONS: Record<string, string> = {
     "The posting could not be found.",
   security_rejected:
     "This URL did not pass security validation.",
+  ai_extraction_required:
+    "Conventional parsing was incomplete. Review the AI extraction result below.",
   extraction_failed:
     "The page was retrieved, but its job details could not be extracted.",
   extraction_incomplete:
@@ -86,6 +88,10 @@ export default function JobImportPanel({
       );
 
       setResult(response);
+
+      if (response.ai_extraction?.candidate) {
+        setPasted(response.ai_extraction.candidate.description);
+      }
 
       if (response.job) {
         await onImported(
@@ -137,13 +143,14 @@ export default function JobImportPanel({
               onChange={event => {
                 setUrl(event.target.value);
                 setResult(null);
+                setPasted("");
               }}
             />
           </label>
           {!publicMode && (
             <label className="job-import-consent">
               <input type="checkbox" checked={analyze} onChange={event => setAnalyze(event.target.checked)}/>
-              <span>Send retrieved public posting text to Gemini for analysis</span>
+              <span>Use Gemini to extract and organize retrieved public job details</span>
             </label>
           )}
 
@@ -177,18 +184,34 @@ export default function JobImportPanel({
         </div>
       )}
 
-      <details key={result && !result.job ? result.reason : "manual"} className="job-import-manual" open={!!result && !result.job && result.reason !== "security_rejected"}>
-        <summary>Paste job details</summary>
+      <details key={JSON.stringify([
+        result?.original_url ?? "",
+        result?.reason ?? "manual",
+        result?.ai_extraction?.candidate ?? null,
+      ])} className="job-import-manual" open={!!result && !result.job && result.reason !== "security_rejected"}>
+        <summary>
+          {result?.ai_extraction?.candidate
+            ? "Review AI-extracted job details"
+            : "Paste job details"}
+        </summary>
+
+        {result?.ai_extraction && (
+          <div className="notice">
+            {result.ai_extraction.candidate
+              ? "AI selected these fields from public page evidence. Review the original posting before saving. Vacancy availability is not verified."
+              : `AI extraction: ${result.ai_extraction.status.replaceAll("_", " ")}. Manual import remains available.`}
+          </div>
+        )}
         <p>Open a posting you can access, select its visible description, and copy it. Then paste it here with the title and employer.</p>
         <form onSubmit={event => {
           event.preventDefault();
           void saveManual(new FormData(event.currentTarget));
         }}>
           <fieldset disabled={disabled}>
-            <label>Job title<input name="title" required maxLength={160}/></label>
-            <label>Employer<input name="company" required maxLength={160}/></label>
-            <label>Location<input name="location" maxLength={500}/></label>
-            <label>Employment type<input name="employment_type" maxLength={100}/></label>
+            <label>Job title<input name="title" required maxLength={160} defaultValue={result?.ai_extraction?.candidate?.title ?? ""}/></label>
+            <label>Employer<input name="company" required maxLength={160} defaultValue={result?.ai_extraction?.candidate?.company ?? ""}/></label>
+            <label>Location<input name="location" maxLength={500} defaultValue={result?.ai_extraction?.candidate?.location ?? ""}/></label>
+            <label>Employment type<input name="employment_type" maxLength={100} defaultValue={result?.ai_extraction?.candidate?.employment_type ?? ""}/></label>
             <label>Job description<textarea name="description" required maxLength={30000} rows={7}
               value={pasted} onChange={event => setPasted(event.target.value)}/></label>
             <div className="job-import-actions">
@@ -207,7 +230,9 @@ export default function JobImportPanel({
                   setClipboardError("Paste the selected text directly into the description field.");
                 }
               }}>Paste from clipboard</button>
-              <button type="submit" className="secondary-button fw-primary">Save pasted posting</button>
+              <button type="submit" className="secondary-button fw-primary">{result?.ai_extraction?.candidate
+                ? "Save reviewed posting"
+                : "Save pasted posting"}</button>
             </div>
             {clipboardError && <p role="status">{clipboardError}</p>}
           </fieldset>

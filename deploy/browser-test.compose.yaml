@@ -1,0 +1,108 @@
+# Synthetic acceptance only. Invoke with project aegis-browser-synthetic from the repository root.
+x-service: &service
+  image: aegis-private-backend
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  mem_limit: 256m
+  pids_limit: 64
+x-owner-env: &owner-env
+  HOME: /home/aegis
+  AEGIS_RUNTIME_MODE: private
+  AEGIS_AI_ENABLED: "0"
+  AEGIS_CLOUD_ENABLED: "0"
+  AEGIS_GATEWAY_TOKEN: synthetic-browser-owner-gateway-token-00000000000000000000000000000001
+  AEGIS_DISTRIBUTED_INFERENCE: "1"
+  AEGIS_INFERENCE_RPC_KEY_FILE: /rpc-client/rpc.key
+  AEGIS_INFERENCE_RPC_CA_FILE: /rpc-client/ca.crt
+services:
+  provision:
+    <<: *service
+    profiles: [setup]
+    network_mode: none
+    user: "0:0"
+    cap_add: [CHOWN, SETUID, SETGID]
+    entrypoint: [python, -I, /provision.py]
+    volumes:
+      - "./deploy/provision.py:/provision.py:ro"
+      - rpc-server:/rpc-config
+      - rpc-client:/rpc-client
+      - rpc-control:/rpc-control
+      - rpc-state:/rpc-state
+      - dispatch:/dispatch
+      - context-ipc:/context-ipc
+      - data:/owner-data
+  backend:
+    <<: *service
+    networks: [isolated]
+    environment: *owner-env
+    volumes:
+      - "data:/home/aegis/Library/Application Support/AegisAI"
+      - rpc-client:/rpc-client:ro
+      - dispatch:/dispatch
+  guest-backend:
+    <<: *service
+    networks: [isolated]
+    environment:
+      HOME: /home/aegis
+      AEGIS_RUNTIME_MODE: public
+      AEGIS_PUBLIC_DEMO: "1"
+      AEGIS_DEMO_MODE: "1"
+      AEGIS_AI_ENABLED: "0"
+      AEGIS_CLOUD_ENABLED: "0"
+      AEGIS_GATEWAY_TOKEN: synthetic-browser-guest-gateway-token-00000000000000000000000000000002
+  ai-gateway:
+    <<: *service
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import http.client, socket, ssl
+          context = ssl.create_default_context(cafile="/rpc-config/ca.crt")
+          with socket.create_connection(("gateway-internal", 8443), 2) as raw:
+              with context.wrap_socket(raw, server_hostname="ai-gateway") as secure:
+                  secure.sendall(b"GET /health HTTP/1.0\r\nHost: ai-gateway\r\n\r\n")
+                  response = http.client.HTTPResponse(secure)
+                  response.begin()
+                  raise SystemExit(response.status != 200)
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    command: [python, -m, aegis.distributed.inference_server]
+    environment:
+      AEGIS_RUNTIME_MODE: private
+      AEGIS_AI_ENABLED: "0"
+      AEGIS_CLOUD_ENABLED: "0"
+    networks:
+      isolated:
+        aliases: [gateway-internal]
+    volumes:
+      - rpc-server:/rpc-config:ro
+      - rpc-control:/rpc-control:ro
+      - rpc-state:/rpc-state
+      - dispatch:/dispatch:ro
+  frontend:
+    <<: *service
+    image: aegis-browser-synthetic-frontend
+    networks: [isolated, browser]
+    ports: ["127.0.0.1:3300:3000"]
+    environment:
+      AEGIS_LOCAL_BACKEND: "1"
+      AEGIS_LOCAL_ORIGIN: http://127.0.0.1:3300
+      AEGIS_INTERNAL_BACKEND_URL: http://backend:8000
+      AEGIS_GUEST_BACKEND_URL: http://guest-backend:8000
+      AEGIS_GATEWAY_TOKEN: synthetic-browser-owner-gateway-token-00000000000000000000000000000001
+      AEGIS_GUEST_GATEWAY_TOKEN: synthetic-browser-guest-gateway-token-00000000000000000000000000000002
+networks:
+  isolated:
+    internal: true
+  browser: {}
+volumes:
+  rpc-server: {}
+  rpc-client: {}
+  rpc-control: {}
+  rpc-state: {}
+  dispatch: {}
+  context-ipc: {}
+  data: {}

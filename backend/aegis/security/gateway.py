@@ -138,6 +138,94 @@ class OutboundGateway:
             instructions=instructions,
         )
 
+    def complete_grounded_search(self, query):
+        """One reviewed public search through the signed gateway."""
+        import os
+
+        from aegis.services.job_search_queries import validate_query
+
+        if (
+            not ai_enabled()
+            or os.getenv("AEGIS_GROUNDED_SEARCH", "0") != "1"
+            or not self._context.cloud_enabled
+            or not self._context.scoped_grant
+            or self._context.demo_mode
+            or self._context.emergency_stop
+            or self._before_request is None
+            or not callable(
+                getattr(self._provider, "before_send", None)
+            )
+        ):
+            raise GatewayDenied("Grounded search unavailable")
+
+        decision = evaluate(Request(
+            action=Action.CLOUD_INFERENCE,
+            data=DataClass.PUBLIC,
+            scoped_grant=self._context.scoped_grant,
+            stopped=self._context.emergency_stop,
+            demo=self._context.demo_mode,
+        ))
+
+        if decision.decision is not Decision.ALLOW:
+            raise GatewayDenied("Grounded search denied")
+
+        try:
+            validate_query(query)
+        except (ValueError, TypeError):
+            raise GatewayDenied(
+                "Unreviewed search query"
+            ) from None
+
+        self._before_request()
+
+        try:
+            response = self._provider.complete_grounded_search(
+                query,
+            )
+
+        except (
+            GatewayDenied,
+            InvalidStructuredResponse,
+            ProviderTimedOut,
+        ):
+            raise
+
+        except urllib.error.HTTPError as error:
+            status = error.code
+            error.close()
+
+            if status == 429:
+                raise ProviderQuotaExceeded(
+                    "Grounded search quota exceeded"
+                ) from None
+
+            raise ProviderUnavailable(
+                "Grounded search unavailable"
+            ) from None
+
+        except TimeoutError:
+            raise ProviderTimedOut(
+                "Grounded search timed out"
+            ) from None
+
+        except Exception:
+            raise ProviderUnavailable(
+                "Grounded search unavailable"
+            ) from None
+
+        text = getattr(response, "text", None)
+
+        if (
+            type(text) is not str
+            or not text.strip()
+            or len(text) > 20000
+        ):
+            raise InvalidStructuredResponse(
+                "Invalid grounded search result"
+            )
+
+        return response
+
     def complete_dispatched_candidate(
         self,
         prompt,

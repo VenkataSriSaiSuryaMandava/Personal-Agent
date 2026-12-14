@@ -29,6 +29,12 @@ PURPOSES = {
     "public_job_analysis": frozenset({
         "public",
     }),
+    "public_job_search_v1": frozenset({
+        "public",
+    }),
+    "public_job_extraction_v1": frozenset({
+        "public",
+    }),
     "candidate_match_v1": frozenset({
         "personal",
     }),
@@ -72,7 +78,22 @@ def validate_payload(purpose, classification, payload):
     except UnicodeError:
         raise GatewayDenied("Invalid inference encoding") from None
 
-    if purpose == "candidate_match_v1":
+    if purpose == "public_job_extraction_v1":
+        from aegis.services.ai_job_extraction import validate_prompt
+
+        validate_prompt(prompt)
+
+    elif purpose == "public_job_search_v1":
+        from aegis.services.job_search_queries import validate_query
+
+        try:
+            validate_query(prompt)
+        except (ValueError, TypeError):
+            raise GatewayDenied(
+                "Unreviewed search query"
+            ) from None
+
+    elif purpose == "candidate_match_v1":
         from aegis.models.gemini import unique_fields
         from aegis.services.candidate_ai import (
             check_content,
@@ -124,6 +145,21 @@ def digest_payload(payload):
     return hashlib.sha256(canonical(payload)).hexdigest()
 
 
+def validate_route(purpose, classification, model, provider):
+    if type(model) is not str:
+        raise GatewayDenied("Inference model denied")
+    if provider is None:
+        if resolve_model(requested_model=model) != model:
+            raise GatewayDenied("Inference model denied")
+        return
+    if type(provider) is not str or purpose != "reviewed_conversation":
+        raise GatewayDenied("Provider selection denied")
+    from aegis.models.openai_compatible import reviewed_route
+    from aegis.policy import DataClass
+
+    reviewed_route(provider, model, DataClass(classification))
+
+
 def issue(
     key,
     *,
@@ -131,6 +167,7 @@ def issue(
     classification,
     model,
     payload,
+    provider=None,
     now=None,
 ):
     if type(key) is not bytes or len(key) != 32:
@@ -138,10 +175,7 @@ def issue(
 
     validate_payload(purpose, classification, payload)
 
-    if type(model) is not str or resolve_model(
-        requested_model=model,
-    ) != model:
-        raise GatewayDenied("Inference model denied")
+    validate_route(purpose, classification, model, provider)
 
     now = int(time.time()) if now is None else now
 
@@ -161,6 +195,9 @@ def issue(
         "nonce": secrets.token_hex(16),
         "payload_digest": digest_payload(payload),
     }
+
+    if provider is not None:
+        claims["provider"] = provider
 
     signature = hmac.new(
         key,
@@ -200,7 +237,7 @@ def verify(key, envelope, *, now=None):
         signature = envelope["signature"]
         payload = envelope["payload"]
 
-        if type(claims) is not dict or set(claims) != CLAIM_FIELDS:
+        if type(claims) is not dict or set(claims) not in (CLAIM_FIELDS, CLAIM_FIELDS | {"provider"}):
             raise ValueError()
 
         if type(signature) is not str or not re.fullmatch(
@@ -241,18 +278,12 @@ def verify(key, envelope, *, now=None):
         ):
             raise ValueError()
 
-        model = claims["model"]
-
-        if type(model) is not str or resolve_model(
-            requested_model=model,
-        ) != model:
-            raise ValueError()
-
         validate_payload(
-            claims["purpose"],
-            claims["classification"],
-            payload,
+            claims["purpose"], claims["classification"], payload,
         )
+        if "provider" in claims and claims["provider"] is None:
+            raise ValueError()
+        validate_route(claims["purpose"], claims["classification"], claims["model"], claims.get("provider"))
 
         expected = hmac.new(
             key,
