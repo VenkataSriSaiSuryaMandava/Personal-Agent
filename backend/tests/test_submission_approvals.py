@@ -428,7 +428,7 @@ def test_submission_schema_installed_by_migration(
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 16
+        ).fetchone()[0] == 17
 
         assert connection.execute("""
             SELECT name

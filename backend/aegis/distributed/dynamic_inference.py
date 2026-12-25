@@ -150,11 +150,30 @@ def remote_reviewed(
 
     except urllib.error.HTTPError as exc:
         status = exc.code
+        provider_quota = False
+
+        if status == 429 and provider in (None, "gemini"):
+            try:
+                raw = exc.read(1025)
+                if raw and len(raw) <= 1024:
+                    provider_quota = (
+                        json.loads(raw) == {
+                            "error": "provider_quota"
+                        }
+                    )
+            except (OSError, ValueError, TypeError, AttributeError):
+                pass
+
         exc.close()
 
         if status == 403:
             raise GatewayDenied(
                 "Inference denied"
+            ) from None
+
+        if status == 429 and provider_quota:
+            raise ProviderQuotaExceeded(
+                "Gemini provider quota exceeded"
             ) from None
 
         if status == 429:

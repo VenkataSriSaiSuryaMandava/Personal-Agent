@@ -4,6 +4,7 @@ import {
   ListTodo,
   BriefcaseBusiness,
   Mail,
+  NotebookPen,
   CalendarDays,
   Search,
   Code2,
@@ -16,6 +17,7 @@ import {
 export const navigation = [
   { id: "overview", label: "Overview", icon: LayoutDashboard },
   { id: "chat", label: "AI Assistant", icon: MessageSquare },
+  { id: "notes", label: "Notes", icon: NotebookPen },
   { id: "tasks", label: "Tasks", icon: ListTodo },
   { id: "jobs", label: "Career", icon: BriefcaseBusiness },
   { id: "email", label: "Email", icon: Mail },

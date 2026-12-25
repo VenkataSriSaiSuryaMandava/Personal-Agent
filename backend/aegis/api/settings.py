@@ -303,8 +303,18 @@ async def provider_credentials(request: Request, user_id: int = Depends(authoriz
                 ):
                     fail(403, "Fresh Owner authentication failed")
                 verified_hash = owner["password_hash"]
+            if operation.action == "validate":
+                from aegis.services.gemini_notes import validate_connection
+                result = validate_connection(operation, recheck, remote_manage)
+                recheck()
+                return JSONResponse(result, headers=SECURITY_HEADERS)
             result = remote_manage(operation, recheck)
             recheck()
+            if operation.action == "list":
+                from aegis.services.gemini_notes import cloud_ready
+                for entry in result.get("connections", []):
+                    if entry.get("provider") == "gemini":
+                        entry["cloud_ready"] = bool(entry.get("gateway_ready") and cloud_ready())
             return JSONResponse(result, headers=SECURITY_HEADERS)
         except login_limit.LoginLimitExceeded:
             fail(429, "Owner authentication limit reached")

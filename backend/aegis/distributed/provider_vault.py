@@ -30,7 +30,7 @@ Provider = Literal["gemini", "groq", "openrouter", "omniroute", "freellmapi"]
 
 class VaultRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
-    action: Literal["list", "replace", "remove", "reveal", "configure"]
+    action: Literal["validate", "list", "replace", "remove", "reveal", "configure"]
     provider: Provider | None = None
     revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     credential: SecretStr | None = None
@@ -52,6 +52,9 @@ class VaultRequest(BaseModel):
                 raise ValueError()
         elif self.credential is not None:
             raise ValueError()
+        if self.action == "validate":
+            if self.provider != "gemini" or self.model_fields_set != {"provider", "revision", "action"}:
+                raise ValueError()
         if self.action == "configure":
             if self.enabled and self.model is None:
                 raise ValueError()
@@ -86,6 +89,8 @@ class ProviderVault:
             db.execute("""CREATE TABLE IF NOT EXISTS provider_credential_audit (
                 id INTEGER PRIMARY KEY, provider TEXT NOT NULL, action TEXT NOT NULL,
                 created_at INTEGER NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS gemini_validation (
+                revision TEXT PRIMARY KEY, attempt TEXT NOT NULL, verified INTEGER NOT NULL)""")
             for provider in PROVIDERS:
                 revision = secrets.token_hex(16)
                 encrypted = (
@@ -102,16 +107,32 @@ class ProviderVault:
                         "INSERT INTO provider_credential_audit(provider, action, created_at) VALUES (?, 'import', ?)",
                         (provider, now),
                     )
+            from aegis.distributed.gemini_review import reviewed
+            from aegis.models.registry import GEMINI_MODEL
             if request.action == "list":
+                def state(provider, revision, model, enabled):
+                    if provider != "gemini":
+                        return {}
+                    review = reviewed(self, revision)
+                    validation = db.execute(
+                        "SELECT verified FROM gemini_validation WHERE revision=?", (revision,)
+                    ).fetchone()
+                    verified = bool(validation and validation[0] == 1 and review and
+                                    enabled and model == GEMINI_MODEL)
+                    return {"reviewed": bool(review), "validated": verified,
+                            "needs_validation": bool(validation and validation[0] == 0),
+                            "recommended_model": GEMINI_MODEL}
+
                 from aegis.models.openai_compatible import APPROVED_ROUTES
 
                 return {"connections": [
                     {"provider": provider, "revision": revision, "configured": configured == 1,
                      "model": model, "enabled": enabled == 1,
-                     "eligible": configured == 1 and enabled == 1 and any(
+                     **(info := state(provider, revision, model, enabled)),
+                     "eligible": configured == 1 and enabled == 1 and (info.get("validated") or any(
                          route.provider == provider and route.model == model and route.credential_revision == revision
                          for route in APPROVED_ROUTES
-                     )}
+                     ))}
                     for provider, revision, configured, model, enabled in db.execute(
                         "SELECT provider, revision, encrypted IS NOT NULL, model, enabled FROM provider_credentials"
                     )
@@ -123,7 +144,17 @@ class ProviderVault:
             ).fetchone()
             if revision != request.revision:
                 raise GatewayDenied("Credential revision changed")
-            if request.action == "reveal":
+            if provider == "gemini" and request.action != "reveal":
+                db.execute("DELETE FROM gemini_validation")
+            if request.action == "validate":
+                if not encrypted:
+                    raise GatewayDenied("Missing credential")
+                attempt = secrets.token_hex(16)
+                db.execute("UPDATE provider_credentials SET model=?,enabled=0 WHERE provider='gemini'",
+                           (GEMINI_MODEL,))
+                db.execute("INSERT INTO gemini_validation VALUES (?,?,0)", (revision, attempt))
+                result = {"attempt": attempt, "reviewed": bool(reviewed(self, revision))}
+            elif request.action == "reveal":
                 if not encrypted:
                     raise GatewayDenied("Credential unavailable")
                 result = {"credential": self.open(provider, revision, encrypted)}
@@ -139,8 +170,8 @@ class ProviderVault:
                     self.seal(provider, revision, request.credential.get_secret_value())
                     if request.action == "replace" else None
                 )
-                db.execute("""UPDATE provider_credentials SET revision = ?, encrypted = ?, enabled = 0
-                              WHERE provider = ?""", (revision, encrypted, provider))
+                db.execute("""UPDATE provider_credentials SET revision = ?, encrypted = ?, model = ?, enabled = 0
+                              WHERE provider = ?""", (revision, encrypted, GEMINI_MODEL if provider == "gemini" and encrypted else None, provider))
                 result = {"ok": True}
             db.execute(
                 "INSERT INTO provider_credential_audit(provider, action, created_at) VALUES (?, ?, ?)",
@@ -153,6 +184,34 @@ class ProviderVault:
         nonce = secrets.token_bytes(12)
         aad = f"aegis-vault-v1:{provider}:{revision}".encode()
         return nonce + self.cipher.encrypt(nonce, value.encode(), aad)
+
+    def reviewed_credential(self, attempt=None, *, activate=False, expected=None):
+        """Never expose staged credentials through normal inference dispatch."""
+        from aegis.distributed.gemini_review import reviewed
+        from aegis.models.registry import GEMINI_MODEL
+
+        with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
+            if activate:
+                db.execute("BEGIN IMMEDIATE")
+            row = db.execute("""SELECT c.revision,c.encrypted,v.attempt,v.verified,c.enabled
+                FROM provider_credentials c JOIN gemini_validation v ON c.revision=v.revision
+                WHERE c.provider='gemini' AND c.model=? AND c.encrypted IS NOT NULL""",
+                (GEMINI_MODEL,)).fetchone()
+            if (not row or (expected is not None and expected != row[0])
+                    or not reviewed(self, row[0])):
+                raise GatewayDenied("Review expired or credential changed")
+            revision, encrypted, pending, verified, enabled = row
+            if attempt is None:
+                if not verified or not enabled or activate:
+                    raise GatewayDenied("Validate the connection first")
+            elif attempt != pending or verified or enabled:
+                raise GatewayDenied("Validation attempt superseded")
+            if activate:
+                db.execute("UPDATE gemini_validation SET verified=1 WHERE revision=?", (revision,))
+                db.execute("UPDATE provider_credentials SET enabled=1 WHERE revision=?", (revision,))
+                return
+            if expected is None:
+                return revision, self.open("gemini", revision, encrypted)
 
     def dispatch_credential(self, provider, model, *, expected_revision=None):
         """Read a staged connection for dispatch without using the reveal RPC."""

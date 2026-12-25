@@ -57,8 +57,8 @@ function errorMessage(status: number, detail?: unknown) {
 
   if (status === 429) {
     return detail === "Provider quota exceeded"
-      ? "Gemini's usage limit has been reached. Try again later."
-      : "AI request limit reached. Please try again later.";
+      ? "The AI provider rejected this request because its quota was reached. Try again later."
+      : "Aegis usage limit or provider cooldown reached. The configured Gemini allowance is 15 requests per minute and 500 per rolling 24 hours. Try again when capacity becomes available.";
   }
 
   if (status === 413 || status === 422) {

@@ -107,3 +107,98 @@ def test_owner_api_rate_limit_and_public_denial(authenticated_environment, monke
     assert client.post(endpoint, json=body).status_code == 429
     monkeypatch.setattr("aegis.api.settings.public_runtime", lambda: True)
     assert client.post(endpoint, json={"action": "list"}).status_code == 403
+
+
+def test_validate_owner_and_fail_closed(authenticated_environment, tmp_path, monkeypatch):
+    from conftest import TEST_PASSWORD
+    from aegis.api import settings
+    from aegis.services import gemini_notes
+    from aegis.models.registry import GEMINI_MODEL
+
+    client = authenticated_environment[0]
+    vault = provider_vault.ProviderVault(tmp_path / "synthetic.sqlite", b"x" * 32)
+    imported = current(vault, legacy="synthetic-provider")
+    synthetic = "synthetic-replacement"
+    vault.execute(operation("replace", imported, credential=synthetic))
+    replaced = current(vault)
+    assert replaced["model"] == GEMINI_MODEL and not replaced["enabled"]
+
+    def manage(request, recheck):
+        recheck()
+        return vault.execute(request)
+
+    monkeypatch.setattr(settings, "remote_manage", manage)
+    url = "/api/v1/settings/provider-credentials"
+    body = {"action":"validate","provider":"gemini","revision":replaced["revision"]}
+    assert client.post(url,json=body).status_code == 403
+    assert client.post(url,json={**body,"password":"incorrect"}).status_code == 403
+    assert client.post(url,json={**body,"password":TEST_PASSWORD},
+                       headers={"origin":"https://other.invalid"}).status_code == 403
+    assert client.post(url,json={**body,"password":TEST_PASSWORD,"enabled":True}).status_code==422
+    reply = client.post(url,json={**body,"password":TEST_PASSWORD})
+    assert reply.status_code == 200 and reply.json()=={"failure":"review"}
+    assert synthetic not in reply.text and "attempt" not in reply.text
+    state = client.post(url,json={"action":"list"}).json()["connections"][0]
+    assert not state["validated"] and state["recommended_model"] == GEMINI_MODEL
+    assert not state["eligible"]
+    assert current(vault)["revision"] == replaced["revision"]
+    with pytest.raises(GatewayDenied):
+        vault.reviewed_credential()
+    with pytest.raises(GatewayDenied):
+        vault.execute(operation("validate",imported))
+    with pytest.raises(ValueError):
+        vault.execute(operation("validate",current(vault,provider="groq")))
+    monkeypatch.setattr(gemini_notes,"check_enabled",lambda: (_ for _ in ()).throw(GatewayDenied()))
+    assert gemini_notes.validate_connection(operation("validate",replaced),lambda: None,
+        lambda *args: {"reviewed":True}) == {"failure":"controls"}
+
+
+def test_quota_cannot_reset_on_new_key_or_restart(tmp_path):
+    from aegis.security.rate_limit import (
+        GEMINI_RPM,
+        GEMINI_RPD,
+        RateLimitExceeded,
+        reserve_usage,
+    )
+
+    assert GEMINI_RPM == 15
+    assert GEMINI_RPD == 500
+
+    path = tmp_path / "ledger.db"
+    ReplayGuard(b"q" * 32, path)
+
+    start = 1999990000
+
+    policy = {
+        "quota_group": "gemini",
+        "per_minute": GEMINI_RPM,
+        "per_day": GEMINI_RPD,
+    }
+
+    for index in range(GEMINI_RPD):
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            reserve_usage(
+                db,
+                start + index // GEMINI_RPM * 61,
+                **policy,
+            )
+
+    # Reinitialize the Gateway ledger with a different
+    # signing key. Existing quota reservations must survive.
+    ReplayGuard(b"r" * 32, path)
+
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        count = db.execute(
+            "SELECT COUNT(*) FROM api_usage WHERE provider = ?",
+            ("gemini",),
+        ).fetchone()[0]
+
+        assert count == GEMINI_RPD
+
+        with pytest.raises(
+            RateLimitExceeded,
+            match="Daily limit reached",
+        ):
+            reserve_usage(db, start + 3600, **policy)

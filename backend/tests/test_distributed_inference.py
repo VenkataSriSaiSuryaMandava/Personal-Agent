@@ -407,3 +407,66 @@ def test_operator_stop_during_callback(service):
     with pytest.raises(GatewayDenied):
         rpc.remote_inference(PromptId.GENERAL_KNOWLEDGE, GEMINI_MODEL, recheck=stop)
     provider._opener.open.assert_not_called()
+
+
+@pytest.mark.parametrize("service", ["vault"], indirect=True)
+def test_free_gemini_signed_validation_and_template(service, monkeypatch):
+    import time
+    from pathlib import Path
+    from aegis.distributed import gemini_review as review, provider_vault, dynamic_inference
+    from aegis.models import openai_compatible
+
+    provider, _, guard, _ = service
+    vault = provider_vault.configured_vault()
+    monkeypatch.setattr(openai_compatible, "APPROVED_ROUTES", ())
+    def connection():
+        return vault.execute(provider_vault.VaultRequest(action="list"))["connections"][0]
+
+    def begin():
+        return vault.execute(provider_vault.VaultRequest(
+            action="validate", provider="gemini", revision=connection()["revision"]))
+
+    monkeypatch.setattr(dynamic_inference, "DYNAMIC_URL", rpc.URL + "/reviewed")
+    def send_checked(purpose, prompt):
+        return dynamic_inference.remote_reviewed(
+            purpose, "synthetic", GEMINI_MODEL, prompt, recheck=lambda: None)
+
+    assert not begin()["reviewed"]
+    revision = connection()["revision"]
+    evidence = Path(vault.path).with_name("gemini-review.json")
+    evidence.touch(mode=0o600)
+    metadata = dict(reviewed=int(time.time()), revision=revision, model=GEMINI_MODEL,
+                    billing="unlinked", tier="free", scope=review.SCOPE, spending="0")
+    for override in [{"billing":"linked"}, {"tier":"paid"}, {"model":"invalid"},
+                     {"revision":"0"*32}, {"reviewed":0}, {"spending":"1"}]:
+        evidence.write_text(json.dumps({**metadata,**override}))
+        assert not begin()["reviewed"]
+    evidence.write_text(json.dumps(metadata))
+    stale = begin()
+    staged = begin()
+    assert staged["reviewed"]
+    for purpose, text in [(review.PROBE, stale["attempt"]), (review.NOTES, "history"),
+                          (review.NOTES, "unreviewed synthetic phrase")]:
+        with pytest.raises(GatewayDenied):
+            send_checked(purpose, text)
+    assert not provider._opener.open.called
+    response = provider._opener.open.return_value.__enter__.return_value
+    response.read.return_value = json.dumps({"candidates":[{"content":{"parts":[{"text":"OK"}]}}]}).encode()
+    assert send_checked(review.PROBE,staged["attempt"]).text == "OK"
+    assert provider._opener.open.call_count == 1
+    assert connection()["validated"]
+    assert review.PROBE_TEXT in provider._opener.open.call_args.args[0].data.decode()
+    response.read.return_value = json.dumps({"candidates":[{"content":{"parts":[{"text":"CREATED"}]}}]}).encode()
+    assert send_checked(review.NOTES,"history").text == "CREATED"
+    assert review.template("history") in provider._opener.open.call_args.args[0].data.decode()
+    evidence.chmod(0o644)
+    assert not connection()["eligible"]
+    with pytest.raises(GatewayDenied):
+        send_checked(review.NOTES,"agenda")
+    evidence.chmod(0o600)
+    vault.execute(provider_vault.VaultRequest(action="replace",provider="gemini",
+        revision=revision,credential="synthetic-replacement"))
+    assert not connection()["reviewed"]
+    with pytest.raises(GatewayDenied):
+        send_checked(review.NOTES,"task")
+    assert provider._opener.open.call_count==2

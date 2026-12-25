@@ -10,6 +10,19 @@ from aegis.storage.database import (
 )
 
 
+DEFAULT_RPM = 3
+DEFAULT_RPD = 30
+
+GEMINI_RPM = 15
+GEMINI_RPD = 500
+
+# Previously reviewed provider allowance, not live usage.
+GEMINI_REVIEWED_INPUT_TPM = 250_000
+
+# Conservative local input-size budget.
+GEMINI_MAX_PROMPT_BYTES = 16_000
+
+
 class RateLimitExceeded(Exception):
     pass
 
@@ -18,7 +31,7 @@ class UsageStorageUnavailable(Exception):
     pass
 
 
-def reserve_usage(connection, now, *, quota_group="gemini", per_minute=3, per_day=30):
+def reserve_usage(connection, now, *, quota_group="gemini", per_minute=DEFAULT_RPM, per_day=DEFAULT_RPD):
     """Reserve a reviewed upstream quota inside a caller-owned write transaction."""
     if not connection.in_transaction:
         raise UsageStorageUnavailable("Usage transaction required")

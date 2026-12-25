@@ -22,7 +22,7 @@ def test_career_schema(authenticated_environment):
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 16
+        ).fetchone()[0] == 17
 
         tables = {
             row[0]
@@ -86,7 +86,7 @@ def test_v6_migration_preserves_existing_data(
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 16
+        ).fetchone()[0] == 17
 
         assert [
             tuple(row)

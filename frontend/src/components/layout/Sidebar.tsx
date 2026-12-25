@@ -14,7 +14,7 @@ const groups: {
 }[] = [
   {
     title: "WORKSPACE",
-    ids: ["overview", "chat", "tasks", "jobs"],
+    ids: ["overview", "chat", "notes", "tasks", "jobs"],
   },
   {
     title: "PRODUCTIVITY",

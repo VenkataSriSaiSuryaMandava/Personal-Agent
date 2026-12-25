@@ -38,7 +38,7 @@ def test_schema_version(settings_database):
 
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 16
+        ).fetchone()[0] == 17
 
 
 def test_default_settings(settings_database):

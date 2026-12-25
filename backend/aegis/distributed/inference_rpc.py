@@ -44,6 +44,12 @@ def issue(key, prompt_id, model, now=None):
     return dict(claims=claims, signature=hmac.new(key, canonical(claims), hashlib.sha256).hexdigest())
 
 
+from aegis.security.rate_limit import (
+    GEMINI_RPM,
+    GEMINI_RPD,
+)
+
+
 class ReplayGuard:
     def __init__(self, key, path):
         if len(key) != 32:
@@ -135,6 +141,68 @@ class ReplayGuard:
                            (claims["nonce"], provider, upstream, quota_group))
         except (sqlite3.Error, OSError):
             raise UsageStorageUnavailable('Inference service usage storage unavailable') from None
+
+    def usage_status(self, *, now=None):
+        """Read-only aggregate usage of the reviewed Gemini route."""
+        now = int(time.time()) if now is None else int(now)
+
+        try:
+            with closing(sqlite3.connect(
+                self.path, timeout=2,
+            )) as db:
+                db.execute("PRAGMA query_only = ON")
+                db.execute("BEGIN")
+
+                def window(seconds, limit):
+                    count, oldest = db.execute("""
+                        SELECT COUNT(*), MIN(created_at)
+                        FROM api_usage
+                        WHERE provider = ?
+                          AND created_at > ?
+                    """, ("gemini", now-seconds)).fetchone()
+
+                    return {
+                        "used": count,
+                        "limit": limit,
+                        "remaining": max(0, limit-count),
+                        "next_release_at": (
+                            oldest+seconds
+                            if oldest is not None else None
+                        ),
+                    }
+
+                cooldown = db.execute("""
+                    SELECT until
+                    FROM upstream_backoff
+                    WHERE quota_group = ?
+                      AND until > ?
+                """, ("gemini", now)).fetchone()
+
+                tokens, reports = db.execute("""
+                    SELECT SUM(u.input_tokens),
+                           COUNT(u.input_tokens)
+                    FROM dispatch_usage u
+                    JOIN dispatch_routes r
+                      ON r.nonce = u.nonce
+                    WHERE r.quota_group = ?
+                      AND u.created_at > ?
+                """, ("gemini", now-60)).fetchone()
+
+                return {
+                    "observed_at": now,
+                    "minute": window(60, GEMINI_RPM),
+                    "day": window(86400, GEMINI_RPD),
+                    "reported_input_tokens": tokens,
+                    "token_report_count": reports,
+                    "provider_cooldown_until": (
+                        cooldown[0] if cooldown else None
+                    ),
+                }
+
+        except (sqlite3.Error, OSError):
+            raise UsageStorageUnavailable(
+                "Usage diagnostics unavailable"
+            ) from None
 
     def verify_dynamic(self, envelope, now=None):
         from aegis.distributed.inference_contract import verify

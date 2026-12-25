@@ -449,3 +449,117 @@ Next checkpoint is Owner and Guest Career acceptance and an isolated provider el
 - Live availability is zero for all five connections. Gemini alone has a stored credential and staged enablement. Verify the exact Gemini Cloud Project billing linkage, model eligibility and synthetic-only disclosure conditions before a minimal request. Groq and OpenRouter lack stored credentials. Their eligibility reviews can proceed independently of the gateways. Keep all runtime inference switches disabled until there is a reviewed eligible route.
 - OmniRoute's published latest release was mutable v3.8.55, with no v3.8.56 tag. FreeLLMAPI's disposable production lockfile audit reached zero with compatible updates plus exact Undici 6.29.1 and Zod 4.6.7 pins. The Zod major upgrade still needs source and runtime compatibility work, and usage and isolation review remain open. Both gateways remain uninstalled and OpenCode remains unconfigured.
 - Updated existing issues #90, #115, #139–#146 and #152 in Project #5 and milestone #1. Continue from direct-provider eligibility review and immutable gateway remediation. Preserve the Career retrieval roadmap and release controls. No commits, pushes or merges. See `~/Downloads/Aegis_Provider_Activation_Report.md`, the exported backlog and `~/Downloads/Aegis_Test_Evidence/`.
+
+## 2026-12-24 · v0.5.0 local Notes and Calendar
+
+Clean starting point backend 636f818db1150f5d0d01dc6a258ed0efb1330042. Working tree only. Activated local Owner API and UI with schema 17 after isolated rehearsal and verified backups under ~/.aegis/backups/notes-migration-o1_gitmu. Previous backend and frontend tagged before-notes-schema17. Eleven private services healthy. Gateway cryptography 50.0.0 verified. Production v0.4.0.
+
+Epic #163 and #164–169 open with implementation comments. Project 5 field updates require project scope. Repository issue export and implementation report in Downloads. Backend rerun passed 2257, targeted final Notes run passed 7. Isolated MCP capture, restart, questions, Calendar, editing, deletion and Guest denial verified at 1360 and 390 px across two themes. Notes remain local. Limited date and entity handling, Calendar-originated changes and larger library retrieval need more coverage.
+
+Next checkpoint requires authenticated Owner configuration of gemini-3.1-flash-lite, proof of the linked project free-only tier, reviewed disclosure and a credential-revision-bound authorization before any synthetic call. Keep AI disabled. Defer other providers, external sync, Git publication and release.
+
+## 2026-12-24 · v0.5.0 Notes and Gemini · paused
+
+Branch `backend` at `636f818db1150f5d0d01dc6a258ed0efb1330042`. Uncommitted work preserved. This checkpoint supersedes the prior Gemini and Project 5 status. No publication or deployment this session. No migration, file write or test left in progress at handoff.
+
+### Implementation and blockers
+
+- The private gateway confirmed an encrypted, decryptable Gemini replacement and a replacement audit entry. The stored model still differs from the registry and enablement is off. The working tree pins gemini-3.1-flash-lite for replacement and validation. It adds fresh Owner authentication, a signed synthetic probe, a revision-bound private review, credential invalidation, shared persistent quotas and a single provider dialog. Other providers remain inactive.
+- The Owner reported a free project without billing, a zero spending limit and observed limits of 15 RPM, 250k input TPM and 500 RPD. Gateway-local evidence outside Git matched the current revision when checked. It expires after 24 hours. Billing was Owner-attested. Local code caps synthetic requests at 3 per minute and 30 per rolling day. **No live request was sent.** Gateway AI and cloud controls remain disabled. The probe succeeded only with a simulated provider. Pending work includes runtime validation, review renewal after expiry or key rotation, and status refresh under failure.
+- Notes includes local capture, categories, entity hints, grounded date/topic search, chat history, bottom composer, Library filters, pins and archiving, date confirmation, linked Calendar updates and source links. Optional Gemini assistance maps local cues to fixed synthetic examples. Original text stays local. History of questions is in memory. Interpretation is rule-based with a small vocabulary. Timed events, DST handling, cross-zone edits and final UI state changes need verification.
+- Owner SQLite remains at schema 17 from the previous local batch. Existing backups and rollback images were preserved. Validation tracking adds a gateway vault table on first use in the new code. Only synthetic stores exercised that change. The private review file was written with restrictive permissions. Existing application services were left running. Synthetic browser fixtures used separate data and an isolated vault.
+
+### Checks completed
+
+- The previous Notes checkpoint recorded 2,257 backend passes. This session's targeted runs passed 32 provider and inference tests, 15 Notes and vault tests, and a separate signed loopback TLS test with a simulated Gemini response. Initial socket restrictions and fixture URL errors were resolved. Frontend TypeScript and synthetic production build passed before the latest edits.
+- Pinned Playwright MCP verified synthetic capture, event creation, upcoming and historical answers, topic retrieval, clarification, desktop and mobile Library, provider replacement, synchronized controls and missing-review rejection. Console checks reported zero errors. No live Gemini response or full regression on the final tree. Previous Guest browser checks and current API denial tests passed. Recheck Guest and calendar workflows on final sources.
+
+### Tracking
+
+Project 5 access restored. All seven existing milestone issues were read back on the board. #163 epic, #165 capture, #167 Calendar and #169 security are In Progress P0. #164 storage is in Acceptance Testing P0. #166 retrieval and #168 Library are In Progress P1. All remain open. Provider issues #143 and #144 still require current progress updates. The earlier issue export lacks refreshed board fields. GitHub dependency consolidation is separate. Leave its branch and worktree alone.
+
+### Next Terminal checkpoint
+
+1. From the existing checkout run `git status -sb`, `git rev-parse HEAD`, `git diff --check` and review untracked files. Preserve all local changes. Check the final calendar clock fields, synthetic contract, gateway controls and UI refresh before activation.
+2. From `backend` run `.venv/bin/python -m pytest -q tests/test_notes.py tests/test_provider_vault.py tests/test_distributed_inference.py` with local loopback permitted. From `frontend` run `npm run lint`, `node_modules/.bin/tsc --noEmit` and `npm run build`. Repeat isolated synthetic MCP acceptance, then run one consolidated `.venv/bin/python -m pytest -q` from backend.
+3. Before any separately approved runtime change, verify fresh private backups and rehearse vault initialization on a copy. Reconfirm free-only billing and the current revision, model and review expiry. With the Owner signed in and all authorized cloud controls permitting dispatch, use Settings → AI & Models → Gemini → Manage connection → Validate & Connect once. Enter credentials only in Aegis. Verify a single quota reservation and the resulting connection state before enabling any optional synthetic Notes assistance. Fail closed if a check fails.
+4. Reconcile #163–169 and provider issues with the test results, refresh the private backlog and update this checkpoint. Release and Git publication remain pending approval.
+
+
+---
+
+## Development checkpoint — 2026-12-25
+
+This checkpoint supersedes earlier conflicting development
+status descriptions. Production remains v0.4.0. Development
+targets v0.5.0 — Connected Personal Agent.
+
+### Completed and locally validated
+
+- Dependency consolidation merged through PR #170.
+- Gemini restricted public-and-synthetic inference.
+- Encrypted provider credential management.
+- Owner-confirmed billing review with 24-hour validity.
+- Gemini rolling request allowances: 15 RPM and 500 requests
+  per rolling 24 hours.
+- Conservative full-prompt limit of 16,000 bytes.
+- Real Gateway-recorded usage and cooldown diagnostics.
+- Unified Provider Studio with status-colored accordion cards.
+- Integrated connection management and matching secure dialogs.
+- Provider Studio browser acceptance: six of six checks passed.
+- Native Notes workspace with centered Capture, Ask AI and
+  Library navigation.
+- Finder-style library backed by existing note categories.
+- Apple Intelligence-inspired Notes color palette.
+- Existing note lifecycle and internal Calendar operations.
+- Four synthetic testing containers stopped without deletion.
+- Seven permanent GitHub branches retained.
+- Eleven primary runtime services reported healthy.
+
+### Validation evidence
+
+- Previously completed provider test batch: 195 tests passed.
+- Frontend lint and TypeScript validation passed.
+- Provider Studio and Native Notes frontend builds succeeded.
+- Final Notes color correction build succeeded.
+- Complete combined CI and Notes browser acceptance remain
+  required before release readiness can be established.
+
+### Privacy and security
+
+The existing Gemini public-and-synthetic inference boundary
+remains enforced. Raw private notes, resumes, profile details,
+emails and credentials are not authorized for external
+transmission under this checkpoint.
+
+The Owner expressed willingness to consider expanded cloud
+processing. This does not constitute a completed data-specific
+privacy policy or implemented authorization expansion.
+
+Exact provider token-per-minute enforcement and automatic
+billing verification remain incomplete. Aegis usage counters
+are not equivalent to all upstream Google project usage.
+
+No additional local model was installed. The proposed local
+model benchmark was canceled to avoid unnecessary complexity.
+
+### Remaining implementation
+
+- Complete Notes semantic understanding and title quality.
+- Implement approved privacy-aware cloud reasoning.
+- Natural multi-turn Notes question answering.
+- Automatic intelligent folder creation and deduplication.
+- Voice capture.
+- Improve date and time interpretation.
+- Complete Notes browser and security acceptance.
+- Secure persistent cloud Owner access.
+- OAuth lifecycle and Gmail, Outlook and Calendar integrations.
+- Email reminders and optional daily briefing.
+- Career functionality and intelligence improvements.
+- Full release regression and recovery verification.
+
+### Release governance
+
+Today's changes are a development checkpoint, not a production
+release. The deployment branch must remain unchanged.
+Required CI and review requirements must not be bypassed.

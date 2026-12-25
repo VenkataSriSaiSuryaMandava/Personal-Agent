@@ -16,7 +16,9 @@ services:
       AEGIS_PUBLIC_DEMO: "0"
       AEGIS_DEMO_MODE: "0"
       AEGIS_RUNTIME_MODE: private
-      AEGIS_AI_ENABLED: "0"
+      AEGIS_AI_ENABLED: "1"
+      AEGIS_CLOUD_ENABLED: "1"
+      AEGIS_CUSTOM_CLOUD_ENABLED: "1"
       AEGIS_GROUNDED_SEARCH: "0"
 
     expose:

@@ -81,7 +81,7 @@ export async function workspaceGateway(
   }
 
   if (![
-    "summary", "tasks", "jobs", "email",
+    "notes", "summary", "tasks", "jobs", "email",
     "calendar", "research", "coding",
     "browser", "memory", "approvals",
   ].includes(workspace)) {
@@ -206,7 +206,7 @@ export async function workspaceGateway(
         body,
         cache: "no-store",
         redirect: "error",
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(workspace === "notes" ? 45000 : 10000),
       },
     );
 

@@ -67,6 +67,12 @@ function formatStatus(value: string) {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+function linkedDay(record: WorkspaceRecord) {
+  if (!record.reference.startsWith("Note ") || !record.scheduled_at) return "";
+  const match = record.detail.match(/^All day · (\d{4}-\d{2}-\d{2}) · /);
+  return match?.[1] ?? "";
+}
+
 function localDate(value: string) {
   if (!value) return "";
 
@@ -527,7 +533,7 @@ export default function FunctionalWorkspace({
     );
 
     const date = record.scheduled_at
-      ? localDate(record.scheduled_at).slice(0, 10)
+      ? linkedDay(record) || localDate(record.scheduled_at).slice(0, 10)
       : "";
 
     const matchesDate =
@@ -608,12 +614,13 @@ export default function FunctionalWorkspace({
         <div>
           <p className="wx-field-caption">{config.reference}</p>
           <p className="fw-reference">
-            {record.reference}
+            {workspace==="calendar" && /^Note [0-9a-f-]{36}$/.test(record.reference) ?
+              <a href={"?workspace=notes#"+record.reference.slice(5)}>Open source note</a> : record.reference}
           </p>
         </div>
       )}
 
-      {record.scheduled_at && (
+      {record.scheduled_at && !linkedDay(record) && (
         <p className="muted">
           {new Date(
             record.scheduled_at,
