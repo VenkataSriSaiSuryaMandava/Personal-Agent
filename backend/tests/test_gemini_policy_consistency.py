@@ -2,6 +2,8 @@ import inspect
 
 from aegis.distributed.inference_rpc import ReplayGuard
 from aegis.security.rate_limit import (
+    DEFAULT_RPM,
+    DEFAULT_RPD,
     GEMINI_RPM,
     GEMINI_RPD,
     GEMINI_REVIEWED_INPUT_TPM,
@@ -18,8 +20,11 @@ def test_approved_request_limits():
         reserve_usage
     ).parameters
 
-    assert parameters["per_minute"].default == GEMINI_RPM
-    assert parameters["per_day"].default == GEMINI_RPD
+    assert DEFAULT_RPM == 3
+    assert DEFAULT_RPD == 30
+
+    assert parameters["per_minute"].default == DEFAULT_RPM
+    assert parameters["per_day"].default == DEFAULT_RPD
 
 
 def test_conservative_prompt_byte_budget():
