@@ -23,6 +23,7 @@ import Conversation from "@/components/dashboard/Conversation";
 import SystemStatus from "@/components/dashboard/SystemStatus";
 import Approvals from "@/components/dashboard/Approvals";
 import SettingsWorkspace from "@/components/settings/SettingsWorkspace";
+import Notes from "@/components/Notes";
 import FunctionalWorkspace from "@/components/workspaces/FunctionalWorkspace";
 import CareerWorkspace from "@/components/workspaces/CareerWorkspace";
 import WorkspaceSummary from "@/components/workspaces/WorkspaceSummary";
@@ -492,7 +493,8 @@ function Dashboard({ publicMode }: { publicMode: boolean }) {
 
 
 
-              {active !== "chat" &&
+              {active === "notes" && (publicMode ? <p>Owner access required</p> : <Notes />)}
+              {active !== "notes" && active !== "chat" &&
                active !== "overview" &&
                active !== "settings" &&
                (

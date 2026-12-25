@@ -276,8 +276,9 @@ services:
       AEGIS_RUNTIME_MODE: private
       AEGIS_PUBLIC_DEMO: "0"
       AEGIS_DEMO_MODE: "0"
-      AEGIS_CLOUD_ENABLED: "0"
-      AEGIS_AI_ENABLED: "0"
+      AEGIS_CLOUD_ENABLED: "1"
+      AEGIS_AI_ENABLED: "1"
+      AEGIS_GEMINI_SCOPED_ONLY: "1"
       AEGIS_GROUNDED_SEARCH: "0"
       GEMINI_API_KEY: ${GEMINI_API_KEY:?Use the reviewed local runtime env file}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}

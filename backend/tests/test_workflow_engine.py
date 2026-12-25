@@ -84,7 +84,7 @@ def test_schema_integrity(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 16
+        ).fetchone()[0] == 17
 
         assert connection.execute(
             "PRAGMA integrity_check"
@@ -434,7 +434,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 16
+        ).fetchone()[0] == 17
 
         for table, records in before.items():
             assert [
@@ -911,7 +911,7 @@ def test_v15_migration_preserves_records(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 16
+        ).fetchone()[0] == 17
 
         for name, records in before.items():
             current = sorted(

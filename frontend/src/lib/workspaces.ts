@@ -5,7 +5,7 @@ import type {
 
 export type RecordWorkspace = Exclude<
   Workspace,
-  "overview" | "chat" | "settings"
+  "notes" | "overview" | "chat" | "settings"
 >;
 
 export type RecordInput = {

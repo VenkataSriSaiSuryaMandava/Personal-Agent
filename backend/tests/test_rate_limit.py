@@ -29,7 +29,7 @@ def test_minute_limit(database_path):
 
     limiter = PersistentRateLimiter(database_path)
 
-    for _ in range(3):
+    for _ in range(15):
         limiter.acquire()
 
     with pytest.raises(RateLimitExceeded):
@@ -40,7 +40,7 @@ def test_restart_persistence(database_path):
 
     first = PersistentRateLimiter(database_path)
 
-    for _ in range(3):
+    for _ in range(15):
         first.acquire()
 
     second = PersistentRateLimiter(database_path)
@@ -58,7 +58,7 @@ def test_minute_window_expiration(database_path):
         clock=lambda: now[0],
     )
 
-    for _ in range(3):
+    for _ in range(15):
         limiter.acquire()
 
     now[0] += 60
@@ -75,12 +75,13 @@ def test_daily_limit(database_path):
         clock=lambda: now[0],
     )
 
-    for _ in range(10):
+    for index in range(500):
+        limiter.acquire()
 
-        for _ in range(3):
-            limiter.acquire()
+        if (index + 1) % 15 == 0:
+            now[0] += 60
 
-        now[0] += 60
+    now[0] += 60
 
     with pytest.raises(RateLimitExceeded):
         limiter.acquire()
@@ -95,7 +96,7 @@ def test_daily_window_expiration(database_path):
         clock=lambda: now[0],
     )
 
-    for _ in range(3):
+    for _ in range(15):
         limiter.acquire()
 
     now[0] += 86400
@@ -126,9 +127,9 @@ def test_concurrent_requests(database_path):
 
     with ThreadPoolExecutor(max_workers=10) as executor:
 
-        results = list(executor.map(attempt, range(10)))
+        results = list(executor.map(attempt, range(25)))
 
-    assert sum(results) == 3
+    assert sum(results) == 15
 
 
 def test_uninitialized_database(tmp_path):

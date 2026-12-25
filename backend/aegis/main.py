@@ -130,6 +130,9 @@ app.include_router(settings_api.router)
 
 app.include_router(conversation_history.router)
 
+from aegis.api import notes
+
+app.include_router(notes.router)
 app.include_router(workspaces.router)
 
 app.include_router(career.router)

@@ -10,7 +10,7 @@ from aegis.storage.database import (
 from aegis.storage.settings import ApplicationSettings
 
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 
 def initialize_database(
@@ -1293,3 +1293,21 @@ def initialize_database(
             """)
 
             connection.execute("PRAGMA user_version = 16")
+
+        if version <= 16:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS owner_notes (
+                    id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    original TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    created TEXT NOT NULL,
+                    zone TEXT NOT NULL,
+                    pinned INTEGER NOT NULL DEFAULT 0,
+                    archived INTEGER NOT NULL DEFAULT 0,
+                    event_id TEXT UNIQUE REFERENCES workspace_records(id) ON DELETE SET NULL,
+                    revision INTEGER NOT NULL DEFAULT 1
+                )
+            """)
+            connection.execute("PRAGMA user_version = 17")

@@ -271,6 +271,25 @@ def update_record(
 
         revision = expected_revision + 1
 
+        if workspace == "calendar":
+            linked = connection.execute(
+                "SELECT id,zone FROM owner_notes WHERE user_id=? AND event_id=?",
+                (user_id, identifier),
+            ).fetchone()
+            if linked:
+                from datetime import datetime
+                from zoneinfo import ZoneInfo
+
+                previous = WorkspaceRecord.model_validate_json(row["payload"])
+                changes = {"reference": "Note " + linked["id"]}
+                if record.scheduled_at != previous.scheduled_at and previous.detail.startswith("All day · "):
+                    moment = datetime.fromisoformat(record.scheduled_at).astimezone(ZoneInfo(linked["zone"]))
+                    if moment.time() == datetime.min.time():
+                        changes["detail"] = f"All day · {moment.date()} · {linked['zone']}"
+                    elif record.detail == previous.detail:
+                        changes["detail"] = f"Timed · {linked['zone']}"
+                record = validate_record(workspace, record.model_copy(update=changes))
+
         connection.execute("""
             UPDATE workspace_records
             SET payload = ?,

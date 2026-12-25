@@ -22,7 +22,11 @@ OPERATION = "reviewed.inference.v2"
 
 MAX_PROMPT_BYTES = 65536
 
+from aegis.distributed.gemini_review import EXAMPLES, PROBE, NOTES
+
 PURPOSES = {
+    PROBE: frozenset({"synthetic"}),
+    NOTES: frozenset({"synthetic"}),
     "reviewed_conversation": frozenset({
         "public", "synthetic",
     }),
@@ -77,6 +81,11 @@ def validate_payload(purpose, classification, payload):
         size = len(prompt.encode("utf-8"))
     except UnicodeError:
         raise GatewayDenied("Invalid inference encoding") from None
+
+    if purpose == PROBE and not re.fullmatch("[a-f0-9]{32}", prompt):
+        raise GatewayDenied("Invalid synthetic check")
+    if purpose == NOTES and prompt not in EXAMPLES:
+        raise GatewayDenied("Only synthetic example identifiers accepted")
 
     if purpose == "public_job_extraction_v1":
         from aegis.services.ai_job_extraction import validate_prompt
@@ -146,6 +155,11 @@ def digest_payload(payload):
 
 
 def validate_route(purpose, classification, model, provider):
+    if purpose in (PROBE, NOTES):
+        from aegis.models.registry import GEMINI_MODEL
+
+        if provider is not None or model != GEMINI_MODEL:
+            raise GatewayDenied("Synthetic Gemini requests cannot change providers or models")
     if type(model) is not str:
         raise GatewayDenied("Inference model denied")
     if provider is None:

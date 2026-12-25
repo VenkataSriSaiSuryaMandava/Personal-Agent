@@ -261,7 +261,7 @@ def test_migration_preserves_owner_and_settings(db):
             "SELECT COUNT(*) FROM users"
         ).fetchone()[0]
 
-    assert version == 16
+    assert version == 17
     assert owner_count == 1
 
 

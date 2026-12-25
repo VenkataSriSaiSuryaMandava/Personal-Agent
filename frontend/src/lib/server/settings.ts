@@ -164,7 +164,7 @@ export async function settingsGateway(
         body: raw,
         cache: "no-store",
         redirect: "error",
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(operation === "providerCredentials" ? 45000 : 10000),
       }
     );
 
