@@ -154,15 +154,51 @@ def test_validate_owner_and_fail_closed(authenticated_environment, tmp_path, mon
 
 
 def test_quota_cannot_reset_on_new_key_or_restart(tmp_path):
-    from aegis.security.rate_limit import RateLimitExceeded, reserve_usage
+    from aegis.security.rate_limit import (
+        GEMINI_RPM,
+        GEMINI_RPD,
+        RateLimitExceeded,
+        reserve_usage,
+    )
+
+    assert GEMINI_RPM == 15
+    assert GEMINI_RPD == 500
+
     path = tmp_path / "ledger.db"
-    ReplayGuard(b"q"*32,path)
-    start=1999990000
-    for index in range(500):
+    ReplayGuard(b"q" * 32, path)
+
+    start = 1999990000
+
+    policy = {
+        "quota_group": "gemini",
+        "per_minute": GEMINI_RPM,
+        "per_day": GEMINI_RPD,
+    }
+
+    for index in range(GEMINI_RPD):
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            reserve_usage(db,start+index//15*61)
+            reserve_usage(
+                db,
+                start + index // GEMINI_RPM * 61,
+                **policy,
+            )
+
+    # Reinitialize the Gateway ledger with a different
+    # signing key. Existing quota reservations must survive.
+    ReplayGuard(b"r" * 32, path)
+
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        with pytest.raises(RateLimitExceeded):
-            reserve_usage(db,start+3600)
+        count = db.execute(
+            "SELECT COUNT(*) FROM api_usage WHERE provider = ?",
+            ("gemini",),
+        ).fetchone()[0]
+
+        assert count == GEMINI_RPD
+
+        with pytest.raises(
+            RateLimitExceeded,
+            match="Daily limit reached",
+        ):
+            reserve_usage(db, start + 3600, **policy)
