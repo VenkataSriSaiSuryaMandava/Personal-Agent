@@ -1,3 +1,5 @@
+from notes_migration_helpers import remove_schema_18
+
 import sqlite3
 
 import pytest
@@ -38,7 +40,7 @@ def test_schema_version(settings_database):
 
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
 
 
 def test_default_settings(settings_database):
@@ -292,6 +294,7 @@ def test_migration_from_version_two_preserves_owner(
     with connect(settings_database) as connection:
 
         # Remove schema 13 before historical migration.
+        remove_schema_18(connection)
         connection.execute("DROP TABLE submission_approvals")
         connection.execute("DROP TABLE IF EXISTS application_documents")
         connection.execute("DROP TABLE IF EXISTS job_import_references")
@@ -360,6 +363,7 @@ def test_migration_failure_rolls_back(settings_database):
 
     with connect(settings_database) as connection:
 
+        remove_schema_18(connection)
         connection.execute("DROP TABLE application_settings")
         # Remove schema 9 tables from historical test fixture.
         connection.execute("DROP TABLE workflow_events")

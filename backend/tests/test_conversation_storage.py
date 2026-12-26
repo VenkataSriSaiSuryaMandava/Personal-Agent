@@ -1,3 +1,5 @@
+from notes_migration_helpers import remove_schema_18
+
 import pytest
 
 from aegis.storage.database import connect
@@ -217,6 +219,7 @@ def test_migration_preserves_owner_and_settings(db):
     # Reconstruct the previous schema using test data.
     with connect(db) as connection:
         # Remove schema 13 before historical migration.
+        remove_schema_18(connection)
         connection.execute("DROP TABLE submission_approvals")
         connection.execute("DROP TABLE job_application_links")
         connection.execute("DROP TABLE job_listings")
@@ -261,7 +264,7 @@ def test_migration_preserves_owner_and_settings(db):
             "SELECT COUNT(*) FROM users"
         ).fetchone()[0]
 
-    assert version == 17
+    assert version == 18
     assert owner_count == 1
 
 

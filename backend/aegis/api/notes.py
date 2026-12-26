@@ -16,9 +16,12 @@ from aegis.api.workspaces import execute, read_payload
 from aegis.schemas.workspaces import WorkspaceRecord, validate_record
 from aegis.security.request_storage import public_runtime
 from aegis.storage.database import connect
+from aegis.storage.note_memory import sync_category
+from aegis.api.note_memory import router as memory_router
 from aegis.storage.workspaces import RecordConflict
 
 router = APIRouter(prefix="/api/v1/workspaces/notes")
+router.include_router(memory_router)
 CATEGORIES = {
     "Rejections": r"not moving forward|not selected|another candidate|reject(?:ed|ion)?|declined",
     "Interviews": r"interviews?|screening call|phone screen|technical round",
@@ -238,6 +241,7 @@ def save(owner, item, *, path):
             db.execute("""INSERT INTO owner_notes(id,user_id,original,body,category,created,zone)
                           VALUES (?,?,?,?,?,?,?)""",
                        (identifier, owner, item.text, item.text, category, now.isoformat(), item.zone))
+        sync_category(db, owner, identifier, category)
         if event:
             event_id = linked["id"] if linked else str(uuid4())
             scheduled = datetime.combine(event,datetime.min.time(),now.tzinfo)

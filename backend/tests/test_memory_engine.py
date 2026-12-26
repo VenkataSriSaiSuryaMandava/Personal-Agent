@@ -157,7 +157,7 @@ def test_invalid_candidates(field, value):
 
 
 def test_candidate_limit():
-    records = [candidate()] * 731
+    records = [candidate()] * 831
 
     with pytest.raises(ValueError):
         select_candidates(
@@ -173,3 +173,22 @@ def test_extra_fields_rejected():
         select_candidates(
             "engineering", [item],
         )
+
+
+
+def test_candidate_limit_accepts_boundary():
+    from aegis.distributed.memory_engine import MAX_CANDIDATES
+
+    assert MAX_CANDIDATES == 830
+
+    records = [
+        dict(candidate(), id=f"synthetic-{index}")
+        for index in range(MAX_CANDIDATES)
+    ]
+
+    from aegis.distributed.memory_engine import select_candidates
+
+    result = select_candidates("synthetic", records)
+
+    assert isinstance(result, list)
+    assert len(result) <= 8

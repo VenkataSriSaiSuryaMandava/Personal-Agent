@@ -563,3 +563,194 @@ model benchmark was canceled to avoid unnecessary complexity.
 Today's changes are a development checkpoint, not a production
 release. The deployment branch must remain unchanged.
 Required CI and review requirements must not be bypassed.
+
+---
+
+## Intelligent Notes — finalized development checkpoint
+
+Date: 2026-12-25
+
+PR #171 has been merged successfully.
+Reviewed baseline:
+949cbba11ebcdf8d2133e9e605ae68c05fd0cd8c
+
+- All 18 GitHub CI checks passed.
+- All 2315 backend regression tests passed.
+- Six development branches synchronized.
+- Deployment branch unchanged.
+- Eleven local runtime services reported healthy.
+- Runtime source parity still requires verification.
+
+The authoritative revised Notes requirements are recorded in
+docs/NOTES_REQUIREMENTS.md.
+
+This specification supersedes previous Notes UI and
+functionality requirements.
+
+### Final product decisions
+
+- Sidebar workspace remains Notes.
+- Internal sections: Capture, Recall, Explore.
+- No redundant workspace heading.
+- Remove Finder-style folders.
+- Voice functionality deferred.
+- Automatic capture of clear information.
+- Conversational clarification of uncertainty.
+- Multiple linked memories per input.
+- Dynamic categories and tags.
+- Persistent conversations.
+- Intelligent updates and duplicate detection.
+- Version history and undo.
+- Grounded Recall across authorized workspaces.
+- Card and list-based Explore.
+- Calendar conflict detection.
+- Proactive reminders and notifications.
+
+### Architecture findings
+
+The existing Notes implementation uses the owner_notes
+table and local deterministic extraction.
+
+The distributed memory service does not yet retrieve
+owner_notes as an authoritative memory source.
+
+Current Gemini Notes assistance uses closed synthetic
+examples rather than genuine private conversational input.
+
+Extend existing storage and memory services rather than
+introducing a duplicate database or unnecessary service.
+
+Private cloud inference remains an unresolved provider
+compliance and architecture requirement.
+
+Existing free Gemini configuration, reviewed quota,
+credential protection and privacy enforcement remain intact.
+
+### Development status
+
+Requirements finalized.
+Reviewed source inspected.
+New Notes implementation not yet completed.
+Production remains v0.4.0.
+Development targets v0.5.0.
+
+---
+
+## Mandatory GitHub requirement tracking
+
+Effective: 2026-12-25
+
+Every agreed development requirement must be tracked
+in GitHub before implementation begins.
+
+- Inspect existing issues before creating new issues.
+- Expand relevant issues instead of duplicating them.
+- Record explicit acceptance criteria and dependencies.
+- Associate requirements with the target release.
+- Synchronize issues with Project #5.
+- Reference relevant issues in commits and pull requests.
+- Verify implementation, security, CI and acceptance.
+- Close issues only after all acceptance criteria pass.
+- Synchronize completed issues to Done.
+- Update the master handover after successful merges.
+- Never rely exclusively on conversation history.
+- Never mark partially implemented functionality Done.
+
+### Intelligent Notes tracking
+
+Existing issues #163 through #169 were expanded
+with the finalized Notes requirements.
+
+Additional issues:
+
+- #172: Private AI processing architecture.
+- #173: Proactive memory intelligence and notifications.
+
+The authoritative specification remains
+docs/NOTES_REQUIREMENTS.md.
+
+All nine issues remain open pending implementation,
+validation and acceptance.
+
+---
+
+## N1 — Shared memory foundation validation
+
+Development checkpoint: December 25, 2026.
+
+Reviewed baseline:
+949cbba11ebcdf8d2133e9e605ae68c05fd0cd8c
+
+Related issues: #163, #164, #166, #169.
+
+### Locally implemented and validated
+
+- Additive SQLite schema version 18.
+- Existing owner_notes records preserved by migration.
+- Persistent Capture and Recall conversations.
+- Owner-only conversation management APIs.
+- Dynamic category creation and normalization.
+- Category renaming and merging.
+- Multiple memory tags and relationships.
+- Conversation message source references.
+- Historical note versions.
+- Basic revision-controlled restoration.
+- Notes integration with existing shared memory retrieval.
+- Archived Notes excluded from default retrieval.
+- Stale retrieved Notes rejected.
+- Existing Owner authorization preserved.
+- Existing emergency-stop enforcement preserved.
+- Candidate capacity increased from 730 to 830.
+- Final shared-memory response limits unchanged.
+
+### Validation evidence
+
+- Complete backend regression: 2350 passed.
+- Zero failed backend tests.
+- 35 additional tests since PR #171.
+- One existing Starlette deprecation warning.
+- No live database migration performed.
+- No new dependencies or infrastructure.
+- No provider privacy configuration changes.
+- No production deployment.
+
+### Outstanding requirements
+
+- Genuine conversational LLM Capture.
+- Structured multi-memory extraction.
+- Intelligent clarification and selectable answers.
+- Automatic semantic categorization.
+- Semantic duplicate detection.
+- Complete metadata and Calendar-aware undo.
+- Full memory lifecycle and structured export.
+- Grounded conversational Recall.
+- Explore interface redesign.
+- Calendar conflict-aware automation.
+- Proactive reminders and notifications.
+- Runtime database backup and migration validation.
+- Browser acceptance and cross-workspace integration.
+
+Shared retrieval remains bounded keyword ranking.
+Full semantic retrieval is not implemented.
+
+Private AI processing issue #172 remains blocked.
+Existing Gemini policy and reviewed quotas remain intact.
+
+### GitHub tracking
+
+- #163: Overall intelligent Notes epic remains open.
+- #164: Foundation implemented; remaining criteria open.
+- #165: Conversational Capture remains pending.
+- #166: Shared retrieval implemented; Recall remains open.
+- #169: Security and acceptance remains open.
+- #172: Private AI architecture remains blocked.
+- #173: Proactive intelligence remains in backlog.
+
+No issues are closed based solely on this foundation.
+
+### Next implementation
+
+N2: Conversational Capture and validated extraction.
+
+Production remains v0.4.0.
+Development targets v0.5.0 Connected Personal Agent.

@@ -1,3 +1,5 @@
+from notes_migration_helpers import remove_schema_18
+
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -386,6 +388,7 @@ def test_v5_to_v6_preserves_records(
     # Reconstruct schema v5 in an isolated test database.
     with connect(path) as connection:
         # Remove schema 13 before historical migration.
+        remove_schema_18(connection)
         connection.execute("DROP TABLE submission_approvals")
         connection.execute("DROP TABLE IF EXISTS application_documents")
         connection.execute("DROP TABLE IF EXISTS job_import_references")
@@ -434,7 +437,7 @@ def test_v5_to_v6_preserves_records(
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
 
         assert connection.execute(
             "PRAGMA integrity_check"

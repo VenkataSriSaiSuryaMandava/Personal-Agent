@@ -1,3 +1,5 @@
+from notes_migration_helpers import remove_schema_18
+
 import sqlite3
 
 import pytest
@@ -188,6 +190,7 @@ def test_schema_v7_migration(
     _, _, _, path, _ = authenticated_environment
 
     with connect(path) as c:
+        remove_schema_18(c)
         for table in TABLES:
             c.execute("DROP TABLE " + table)
 
@@ -228,7 +231,7 @@ def test_schema_v7_migration(
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
 
         for table, records in before.items():
             assert [
@@ -252,6 +255,7 @@ def test_migration_rollback(
     _, _, _, path, _ = authenticated_environment
 
     with connect(path) as c:
+        remove_schema_18(c)
         c.execute("DROP TABLE job_application_links")
         c.execute("DROP TABLE job_listings")
 

@@ -1,5 +1,7 @@
 """Persistent local workflow regression tests."""
 
+from notes_migration_helpers import remove_schema_18
+
 import time
 from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
@@ -84,7 +86,7 @@ def test_schema_integrity(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
 
         assert connection.execute(
             "PRAGMA integrity_check"
@@ -391,6 +393,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
 
     with connect(path) as connection:
         # Remove schema 13 before historical migration.
+        remove_schema_18(connection)
         connection.execute("DROP TABLE submission_approvals")
         connection.execute("DROP TABLE scheduled_execution_grants")
         connection.execute("DROP TABLE workflow_events")
@@ -434,7 +437,7 @@ def test_v8_migration_preserves_all_records(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
 
         for table, records in before.items():
             assert [
@@ -467,6 +470,7 @@ def test_v9_migration_collision_rolls_back(workflow_database):
     path, _ = workflow_database
 
     with connect(path) as connection:
+        remove_schema_18(connection)
         connection.execute("DROP TABLE scheduled_execution_grants")
         connection.execute("DROP TABLE workflow_events")
         connection.execute("DROP TABLE workflow_steps")
@@ -874,6 +878,7 @@ def test_v15_migration_preserves_records(workflow_database):
     )
 
     with connect(path) as connection:
+        remove_schema_18(connection)
         connection.execute(
             "DROP TABLE scheduled_execution_grants"
         )
@@ -911,7 +916,7 @@ def test_v15_migration_preserves_records(workflow_database):
     with connect(path) as connection:
         assert connection.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
 
         for name, records in before.items():
             current = sorted(

@@ -9,7 +9,8 @@ import json
 MAX_RECALL_RESULTS = 8
 MAX_CONTEXT_CHARS = 4000
 MAX_CONTEXT_BYTES = 16000
-MAX_CANDIDATES = 730
+# Seven workspaces, dedicated Notes and conversations.
+MAX_CANDIDATES = 830
 
 STOP_WORDS = frozenset({
     "the", "and", "for", "with", "from", "this",
@@ -67,7 +68,7 @@ def select_candidates(query, candidates, limit=8):
             item["source"] not in {
                 "tasks", "jobs", "calendar",
                 "research", "coding", "browser",
-                "memory", "conversation",
+                "memory", "conversation", "notes",
             }
             or type(item["id"]) is not str
             or not 1 <= len(item["id"]) <= 64
