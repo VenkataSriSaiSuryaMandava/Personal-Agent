@@ -1,3 +1,5 @@
+from notes_migration_helpers import remove_schema_18
+
 import sqlite3
 
 import pytest
@@ -71,6 +73,7 @@ def test_version_one_migration_preserves_data(database_path):
     with connect(database_path) as connection:
 
         # Remove schema 13 before historical migration.
+        remove_schema_18(connection)
         connection.execute("DROP TABLE job_intelligence")
         connection.execute("DROP TABLE submission_approvals")
         connection.execute("DROP TABLE IF EXISTS application_documents")

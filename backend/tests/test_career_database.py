@@ -1,3 +1,5 @@
+from notes_migration_helpers import remove_schema_18
+
 import hashlib
 import sqlite3
 from uuid import uuid4
@@ -22,7 +24,7 @@ def test_career_schema(authenticated_environment):
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
 
         tables = {
             row[0]
@@ -45,6 +47,7 @@ def test_v6_migration_preserves_existing_data(
 
     with connect(path) as c:
         # Remove schema 13 tables before simulating schema 6.
+        remove_schema_18(c)
         c.execute("DROP TABLE submission_approvals")
 
         for table in (
@@ -86,7 +89,7 @@ def test_v6_migration_preserves_existing_data(
     with connect(path) as c:
         assert c.execute(
             "PRAGMA user_version"
-        ).fetchone()[0] == 17
+        ).fetchone()[0] == 18
 
         assert [
             tuple(row)

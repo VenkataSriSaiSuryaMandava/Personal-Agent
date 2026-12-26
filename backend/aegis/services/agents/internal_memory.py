@@ -2,6 +2,7 @@
 
 import os
 import json
+from datetime import datetime
 
 from aegis.distributed.context_host import invoke
 from aegis.distributed.context_mcp import assemble
@@ -11,6 +12,7 @@ from aegis.distributed.memory_engine import (
 )
 from aegis.distributed.memory_host import rank
 from aegis.storage.workspaces import serialize
+from aegis.services.note_titles import note_title
 
 from aegis.services.agents.permissions import (
     CapabilityDenied,
@@ -44,6 +46,57 @@ def authorize(user_id, path):
         scoped_grant=True,
         emergency_stop=load_settings(path).settings.emergency_stop,
     )
+
+
+def note_timestamp(value):
+    """Convert the stored creation time to Unix seconds."""
+    timestamp = datetime.fromisoformat(value)
+
+    if timestamp.tzinfo is None:
+        raise ValueError("Missing Notes timezone")
+
+    return max(0, int(timestamp.timestamp()))
+
+
+def note_candidate(db, row):
+    """Build bounded local context from authoritative Notes."""
+    tags = [
+        item[0]
+        for item in db.execute(
+            """
+            SELECT tag FROM note_tags
+            WHERE user_id=? AND note_id=?
+            ORDER BY tag
+            LIMIT 30
+            """,
+            (row["user_id"], row["id"]),
+        )
+    ]
+
+    # Category and body are authoritative.
+    # Original input may contain unrelated information.
+    content = " ".join(
+        [
+            row["category"],
+            row["body"],
+            row["created"],
+            row["zone"],
+            *tags,
+        ]
+    )
+
+    return {
+        "source": "notes",
+        "id": row["id"],
+        "revision": row["revision"],
+        # Notes currently has creation time, not an
+        # independent modification timestamp.
+        "updated_at": note_timestamp(row["created"]),
+        "title": note_title(
+            row["body"], row["category"]
+        )[:160],
+        "content": content[:1800],
+    }
 
 
 def snapshot(user_id, path):
@@ -91,6 +144,28 @@ def snapshot(user_id, path):
                     categories["episodic"].append(item)
                 else:
                     categories["working"].append(item)
+
+        notes = db.execute(
+            """
+            SELECT id,revision,created
+            FROM owner_notes
+            WHERE user_id=? AND archived=0
+            ORDER BY created DESC,id DESC
+            LIMIT ?
+            """,
+            (user_id, MAX_PER_CATEGORY),
+        ).fetchall()
+
+        for row in notes:
+            categories["explicit"].append({
+                "source": "notes",
+                "id": row["id"],
+                "revision": row["revision"],
+                "status": "active",
+                "updated_at": note_timestamp(
+                    row["created"]
+                ),
+            })
 
         conversations = []
 
@@ -249,6 +324,33 @@ def verify_selected(user_id, selected, path):
                 ):
                     raise LookupError("Memory changed")
 
+            elif item["source"] == "notes":
+                row = db.execute(
+                    """
+                    SELECT *
+                    FROM owner_notes
+                    WHERE user_id=? AND id=?
+                      AND revision=? AND archived=0
+                    """,
+                    (
+                        user_id, item["id"],
+                        item["revision"],
+                    ),
+                ).fetchone()
+
+                if row is None:
+                    raise LookupError("Memory changed")
+
+                expected = note_candidate(db, row)
+
+                actual = {
+                    key: item.get(key)
+                    for key in expected
+                }
+
+                if actual != expected:
+                    raise LookupError("Memory changed")
+
             else:
                 row = db.execute("""
                     SELECT *
@@ -369,6 +471,22 @@ def recall(
                     record["title"],
                     workspace_content(record),
                 )
+
+        notes = db.execute(
+            """
+            SELECT *
+            FROM owner_notes
+            WHERE user_id=? AND archived=0
+            ORDER BY pinned DESC,created DESC,id DESC
+            LIMIT ?
+            """,
+            (user_id, MAX_CANDIDATES_PER_WORKSPACE),
+        ).fetchall()
+
+        for row in notes:
+            candidates.append(
+                note_candidate(db, row)
+            )
 
         if retain is True:
             conversations = db.execute("""

@@ -10,7 +10,7 @@ from aegis.storage.database import (
 from aegis.storage.settings import ApplicationSettings
 
 
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 
 def initialize_database(
@@ -1311,3 +1311,14 @@ def initialize_database(
                 )
             """)
             connection.execute("PRAGMA user_version = 17")
+
+        version = connection.execute(
+            "PRAGMA user_version"
+        ).fetchone()[0]
+
+        if version == 17:
+            from aegis.storage.notes_schema import install_schema
+
+            install_schema(connection)
+
+            connection.execute("PRAGMA user_version = 18")
